@@ -1,0 +1,72 @@
+# PR CI baseline (G13-lite).
+#
+# Gated (a failure blocks the PR):
+#   - Frozen-lockfile installs for Backend and Frontend.
+#   - The Backend ltaClient unit test, but ONLY if such a test file exists
+#     (none exists at the G13-lite base; see the guarded step below).
+# Advisory (continue-on-error, reported but not blocking):
+#   - `tsc --noEmit` typecheck in both packages, until stale test-file type
+#     errors are fixed (see CLEANUP_TASK G13).
+# Not run here:
+#   - Backend/scripts/smoke.js — needs a running server plus database.
+#   - The full Backend/Frontend Jest suites — still stale/blocking on their
+#     own (Backend jest.config.js has a DB globalSetup); the full rewrite is a
+#     separate G13 task. This workflow is the minimal honest baseline.
+name: pr-ci
+
+on:
+    pull_request:
+
+jobs:
+    ci:
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v4
+
+            - name: Setup Node 18 (yarn cache)
+              uses: actions/setup-node@v4
+              with:
+                  node-version: "18"
+                  cache: "yarn"
+                  cache-dependency-path: |
+                      Backend/yarn.lock
+                      Frontend/yarn.lock
+
+            - name: Backend install (frozen lockfile)
+              working-directory: Backend
+              run: yarn install --frozen-lockfile
+
+            # TODO: remove continue-on-error once stale test-file type errors (see CLEANUP_TASK G13) are fixed
+            - name: Backend typecheck (advisory)
+              continue-on-error: true
+              working-directory: Backend
+              run: yarn typecheck
+
+            # Smoke script (Backend/scripts/smoke.js) is deliberately NOT run:
+            # it needs a running server + DB. Instead, run a Backend Jest
+            # ltaClient unit test only if such a test file exists — verified
+            # absent at the G13-lite base, so this step currently skips. It
+            # becomes gating automatically once an L1 ltaClient test lands;
+            # note the Backend jest globalSetup (DB) may then need the
+            # separate G13 config fix for a pure unit test to run DB-free.
+            - name: Backend ltaClient unit test (only if present)
+              working-directory: Backend
+              run: |
+                  TEST_FILE="$(find . -path ./node_modules -prune -o -type f \( -iname '*ltaclient*.test.ts' -o -iname '*ltaclient*.test.js' \) -print | head -n 1)"
+                  if [ -z "$TEST_FILE" ]; then
+                    echo "No ltaClient unit test found — skipping (smoke.js needs a live server + DB and is not run in CI)."
+                    exit 0
+                  fi
+                  echo "Running ltaClient unit test: $TEST_FILE"
+                  npx jest --ci --detectOpenHandles --runTestsByPath "$TEST_FILE"
+
+            - name: Frontend install (frozen lockfile)
+              working-directory: Frontend
+              run: yarn install --frozen-lockfile
+
+            # TODO: remove continue-on-error once stale test-file type errors (see CLEANUP_TASK G13) are fixed
+            - name: Frontend typecheck (advisory)
+              continue-on-error: true
+              working-directory: Frontend
+              run: yarn typecheck
