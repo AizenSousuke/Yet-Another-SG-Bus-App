@@ -24,10 +24,10 @@ jobs:
             - name: Checkout
               uses: actions/checkout@v4
 
-            - name: Setup Node 18 (yarn cache)
+            - name: Setup Node 22.24.0 (yarn cache)
               uses: actions/setup-node@v4
               with:
-                  node-version: "18"
+                  node-version: "22.24.0"
                   cache: "yarn"
                   cache-dependency-path: |
                       Backend/yarn.lock

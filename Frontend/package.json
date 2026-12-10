@@ -20,6 +20,9 @@
 		"eas-build-pre-install": "./eas-hooks/eas-build-pre-install.sh",
 		"eas-build-on-success": "./eas-hooks/eas-build-on-success.sh"
 	},
+	"engines": {
+		"node": ">=22 <23"
+	},
 	"dependencies": {
 		"@react-native-async-storage/async-storage": "1.21.0",
 		"@react-native-community/hooks": "^2.6.0",
