@@ -352,3 +352,81 @@ likely 500/403 bugs, Express case-insensitive `/busstop` matching + node-config 
 runtime, seed cascade/index-in-transaction behavior, `cross-env` no-command behavior, Expo `app.config.js`
 merge semantics, actual config values (`Backend/config/` absent), and MongoDB `createMany` support in the
 installed Prisma build.
+
+## 11. Diagrams (added 2026-12-10)
+
+Mermaid diagrams (rendered by GitHub) summarizing the verified map above. If a diagram and the
+prose disagree, the prose in §1–10 wins — diagrams are navigation aids, not a second source of truth.
+
+### 11.1 System architecture
+
+```mermaid
+flowchart LR
+  app["Expo / React Native app<br/>index.js: Provider + PersistGate<br/>App.tsx: legacy contexts + navigation"]
+  apiClient["app/api/api.ts<br/>single axios instance<br/>x-auth-token interceptor"]
+  express["Express API :8080<br/>30 endpoints under /api<br/>10 auth-guarded"]
+  prisma["Prisma 6<br/>8 models"]
+  mongo[("MongoDB<br/>replica set for transactions")]
+  lta["LTA DataMall API<br/>BusArrivalv2 + stop/service lists"]
+  fb["Facebook via Passport<br/>/api/auth/facebook"]
+  seed["yarn seed (seed.ts)<br/>delete-all + createMany<br/>10-min transaction, 2dsphere index"]
+
+  app --> apiClient --> express
+  express --> prisma --> mongo
+  express -->|"GET /busstops/:code proxy"| lta
+  app -->|"OAuth login"| fb --> express
+  seed -.->|"fetched via admin/busroutes helpers"| lta
+  seed --> prisma
+```
+
+### 11.2 Auth & request flow
+
+```mermaid
+flowchart TD
+  signin["SignIn opens BACKEND_API/auth/facebook<br/>in expo-web-browser"]
+  token["token returns via deep-link url event<br/>AsyncStorage + Redux home slice"]
+  req["API request<br/>axios interceptor adds x-auth-token"]
+  guarded{"Route auth-guarded?<br/>10 of 30: GET /auth, all /settings*, PATCH /admin/setAdmin"}
+  mw["authMiddleware<br/>Prisma user.token lookup + tokenExpiryDate check<br/>JWT signature is never verified"]
+  pub["public handler<br/>remaining 20 endpoints"]
+  ok["handler runs (Prisma)"]
+  deny["401 / 403"]
+
+  signin --> token --> req --> guarded
+  guarded -->|"no"| pub --> ok
+  guarded -->|"yes"| mw
+  mw -->|"valid token"| ok
+  mw -->|"unknown / expired"| deny
+```
+
+### 11.3 Frontend entry & state
+
+```mermaid
+flowchart TD
+  idx["Frontend/index.js<br/>Redux Provider + PersistGate<br/>registerRootComponent"]
+  app["App.tsx<br/>AuthContext + SettingsContext (legacy JS, still active)<br/>+ React Navigation"]
+  store["Redux Toolkit store (persisted)<br/>slices: home | busStop | settings"]
+  screens["Screens<br/>Home tabs GoingOut / GoingHome, BusStopList, Settings"]
+  dead["Dead code - do not extend<br/>redux/actions + legacy reducers<br/>settingsSlice actions never dispatched<br/>UserData, SettingsData, useLocalStorage"]
+
+  idx --> app --> screens
+  idx --> store --> screens
+  dead -.->|"not wired into the store"| store
+```
+
+### 11.4 Git workflow (AGENTS.md) - how this change was produced
+
+```mermaid
+flowchart LR
+  feat["One feature<br/>= one branch = one git worktree"]
+  impl["Implement + verify<br/>inside the worktree only"]
+  ask{"STOP and ask user<br/>Ready to commit?"}
+  commit["Commit (Conventional Commits)<br/>+ push the branch"]
+  mr["Open PR / MR<br/>base = repo default branch"]
+  review["Review<br/>never merge your own MR"]
+  clean["After merge<br/>remove worktree + branch"]
+
+  feat --> impl --> ask
+  ask -->|"approved"| commit --> mr --> review --> clean
+  ask -->|"not yet"| impl
+```
