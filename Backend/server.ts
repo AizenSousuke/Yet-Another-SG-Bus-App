@@ -4,6 +4,8 @@ const app = express();
 const PORT = process.env.PORT || 8080;
 import { connectDB } from "./db";
 import cors from "cors";
+import helmet from "helmet";
+import { rateLimit } from "express-rate-limit";
 import config from "config";
 import session from "express-session";
 import cookieParser from "cookie-parser";
@@ -44,20 +46,68 @@ const FacebookStrategy = require("passport-facebook").Strategy;
 	}
 })();
 
+// Express hardening
+app.disable("x-powered-by");
+app.set("trust proxy", 1);
+app.use(helmet());
+
 // Adds middlewares
 // Add body-parser middleware
-app.use(express.json());
+app.use(express.json({ limit: "100kb" }));
 app.use(
 	session({
-		secret: process.env.jwtSecret ?? config.get("jwtSecret"),
+		secret:
+			process.env.SESSION_SECRET ??
+			process.env.jwtSecret ??
+			config.get("jwtSecret"),
+		name: "yasgba.sid",
 		saveUninitialized: false,
 		resave: false,
+		cookie: {
+			httpOnly: true,
+			secure: process.env.NODE_ENV === "production",
+			sameSite: "lax",
+			maxAge: 24 * 60 * 60 * 1000,
+		},
 	})
 );
 app.use(cookieParser());
 
 // Add CORS
-app.use(cors());
+const corsOrigins = (process.env.CORS_ORIGINS ?? "")
+	.split(",")
+	.map((origin) => origin.trim())
+	.filter((origin) => origin.length > 0);
+app.use(
+	cors(
+		corsOrigins.length > 0
+			? {
+					origin: (origin, callback) => {
+						if (!origin || corsOrigins.includes(origin)) {
+							return callback(null, true);
+						}
+						return callback(new Error("Not allowed by CORS"));
+					},
+					credentials: true,
+			  }
+			: {
+					// No CORS_ORIGINS configured: allow any origin but without
+					// credentials, so credentialed browser requests cannot be
+					// abused via a reflected wildcard origin.
+					origin: true,
+					credentials: false,
+			  }
+	)
+);
+
+// Rate limit all API routes
+const apiLimiter = rateLimit({
+	windowMs: 60 * 1000,
+	limit: 100,
+	standardHeaders: true,
+	legacyHeaders: false,
+});
+app.use("/api", apiLimiter);
 
 // Passport.js
 app.use(passport.initialize());
@@ -75,12 +125,7 @@ passport.use(
 			profileFields: ["id", "emails", "name"],
 		},
 		async (accessToken, refreshToken, profile, cb) => {
-			// Save the accessToken and refreshToken if you need to call facebook apis later on
-			console.log("Profile: " + JSON.stringify(profile));
-			console.log("Email: " + JSON.stringify(profile.emails[0].value));
-			console.log("Access Token: " + accessToken);
 			// FB does not provide refresh token. So it should be undefined.
-			console.log("Refresh Token: " + refreshToken);
 			const user = await prisma.user.findFirst({
 				where: {
 					email: profile.emails[0].value,
@@ -142,18 +187,34 @@ passport.use(
 	)
 );
 
-passport.serializeUser((user, done) => {
-	done(null, user);
+passport.serializeUser((user: any, done) => {
+	done(null, user.id);
 });
 
-passport.deserializeUser(async (user, done) => {
+passport.deserializeUser(async (idOrLegacy: any, done) => {
 	try {
-		console.log(`Getting user: ${JSON.stringify(user)}`);
-		const prismaUser = await prisma.user.findUniqueOrThrow({
-			where: {
-				email: user.email
-			}
-		});
+		// Legacy sessions serialized the whole user object (with email/id).
+		// New sessions store only the user id.
+		let prismaUser;
+		if (idOrLegacy && typeof idOrLegacy === "object" && idOrLegacy.id) {
+			prismaUser = await prisma.user.findUniqueOrThrow({
+				where: {
+					id: idOrLegacy.id,
+				},
+			});
+		} else if (typeof idOrLegacy === "string" && idOrLegacy.includes("@")) {
+			prismaUser = await prisma.user.findUniqueOrThrow({
+				where: {
+					email: idOrLegacy,
+				},
+			});
+		} else {
+			prismaUser = await prisma.user.findUniqueOrThrow({
+				where: {
+					id: idOrLegacy,
+				},
+			});
+		}
 		done(null, prismaUser);
 	} catch (error) {
 		done(error, null);
@@ -172,6 +233,16 @@ app.use("/api/admin", require("./routes/api/admin").default);
 
 app.get("/", (req, res) => {
 	res.send(`Server is on port ${PORT}`);
+});
+
+// 404 + generic error handler (must stay after all route mounts)
+app.use((req, res) => {
+	res.status(404).json({ msg: "Not found" });
+});
+
+app.use((err, req, res, next) => {
+	console.error(err);
+	return res.status(500).json({ msg: "Server error" });
 });
 
 module.exports = app;

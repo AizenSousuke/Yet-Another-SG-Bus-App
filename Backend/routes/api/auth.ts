@@ -7,10 +7,19 @@ import config from "config";
 import jwt from "jsonwebtoken";
 import { check, validationResult } from "express-validator";
 import passport from "passport";
+import { rateLimit } from "express-rate-limit";
 import PrismaSingleton from "../../classes/PrismaSingleton";
 import prisma from "../../classes/PrismaSingleton";
 
 // const prisma = PrismaSingleton.getPrisma();
+
+// Strict limiter for credential/token-check endpoints
+const strictAuthLimiter = rateLimit({
+	windowMs: 15 * 60 * 1000,
+	limit: 10,
+	standardHeaders: true,
+	legacyHeaders: false,
+});
 
 router.get('/test', async (req: any, res) => {
 	return res.status(200).json("OK");
@@ -21,13 +30,19 @@ router.get('/test', async (req: any, res) => {
  */
 router.get("/", authMiddleware, async (req: any, res) => {
 	try {
-		console.log("Getting auth");
-		console.log("Type of UserId: ", typeof req.user.UserId);
 		const user = await prisma.user.findUnique({
 			where: {
-				id: req.user.UserId,
-			}
-			// TODO: Hide password
+				id: req.user.id,
+			},
+			select: {
+				id: true,
+				name: true,
+				email: true,
+				avatar: true,
+				isAdmin: true,
+				createdAt: true,
+				updatedAt: true,
+			},
 		});
 		if (!user) {
 			return res.status(401).json({ msg: "No user is logged in" });
@@ -35,7 +50,6 @@ router.get("/", authMiddleware, async (req: any, res) => {
 
 		return res.status(200).json({ msg: user });
 	} catch (error) {
-		console.log(error);
 		res.status(500).json({ msg: "Server error" });
 	}
 });
@@ -57,19 +71,8 @@ router.get(
 		scope: ["email"],
 	}),
 	(req: any, res) => {
-		console.log(
-			"Req user from facebook callback: " + JSON.stringify(req.user)
-		);
-		console.log(
-			"Req isAuthenticated from facebook callback: " +
-			req.isAuthenticated()
-		);
 		req.session.save(async (error) => {
-			console.log(`Backend config FRONTEND_LINK is: ${config.FRONTEND_LINK}`)
-			console.log(`Backend req.user is: ${JSON.stringify(req.user)}`)
-
 			// Update user token
-			console.log("Updating user token with: " + req.user.token);
 			await prisma.user.update({
 				where: {
 					email: req.user.email
@@ -79,12 +82,9 @@ router.get(
 				}
 			});
 
-			console.log("Done updating user token");
-
 			const redirectURL =
 				(process.env.FRONTEND_LINK ?? config.FRONTEND_LINK) +
 				`?token=${req.user.token}`;
-			console.warn("Redirecting to frontend link " + redirectURL);
 			return res.status(302).redirect(
 				// Redirect back to app
 				redirectURL
@@ -96,57 +96,99 @@ router.get(
 /**
  * Check token expiry endpoint
  */
-router.get("/checkTokenExpiry", async (req: any, res) => {
-	console.log(
-		"Checking Token Expiry for x-auth-token: " + req.header("x-auth-token")
-	);
-	if (!req.header("x-auth-token")) {
-		return res
-			.status(200)
-			.json({ msg: "Token has expired", expired: true });
-	}
-
-	const user = await prisma.user.findFirst({
-		where: {
-			token: req.header("x-auth-token"),
+router.get("/checkTokenExpiry", strictAuthLimiter, async (req: any, res) => {
+	try {
+		if (!req.header("x-auth-token")) {
+			return res
+				.status(200)
+				.json({ msg: "Token has expired", expired: true });
 		}
-	});
 
-	if (!user) {
-		return res.status(200).json({ msg: "Cannot find user", expired: true });
-	}
+		const user = await prisma.user.findFirst({
+			where: {
+				token: req.header("x-auth-token"),
+			}
+		});
 
-	console.log("User with Token Expiry Date: " + user.tokenExpiryDate);
-	const DateToday = new Date(Date.now());
-	console.log("Date today: " + DateToday);
-	const ExpiryDate = new Date(user.tokenExpiryDate);
-	console.log("Expiry Date: " + ExpiryDate);
-	if (DateToday > ExpiryDate) {
-		console.log("Token has expired");
+		if (!user) {
+			return res.status(200).json({ msg: "Cannot find user", expired: true });
+		}
+
+		const DateToday = new Date(Date.now());
+		const ExpiryDate = new Date(user.tokenExpiryDate);
+		if (DateToday > ExpiryDate) {
+			return res
+				.status(200)
+				.json({ msg: "Token has expired", expired: true });
+		}
+
 		return res
 			.status(200)
-			.json({ msg: "Token has expired", expired: true });
+			.json({ msg: "Token has not expired", expired: false });
+	} catch (error) {
+		return res.status(500).json({ msg: "Server error" });
 	}
-
-	console.log("Token has not expired");
-	return res
-		.status(200)
-		.json({ msg: "Token has not expired", expired: false });
 });
 
 /**
  * Logs the current user out
  */
-router.get("/logout", (req: any, res) => {
-	req.logout();
-	res.status(200).json(true);
-});
+const logoutHandler = async (req: any, res) => {
+	// Revoke the DB token when we can resolve a user (session user or
+	// x-auth-token header). GET /logout may be unauthenticated, so this
+	// is best-effort and must never crash the handler.
+	try {
+		let email = req.user?.email;
+		if (!email) {
+			const token = req.header("x-auth-token");
+			if (token) {
+				const userByToken = await prisma.user.findUnique({
+					where: { token: token },
+				});
+				email = userByToken?.email;
+			}
+		}
+		if (email) {
+			await prisma.user.update({
+				where: { email: email },
+				data: {
+					token: null,
+					tokenExpiryDate: new Date(Date.now() - 1000),
+				},
+			});
+		}
+	} catch (error) {
+		// Best-effort token revocation; still destroy the session below.
+	}
+
+	// Destroy session best-effort
+	try {
+		if (typeof req.logout === "function") {
+			req.logout(() => {});
+		}
+	} catch (error) {
+		// Ignore; session destroy below is also best-effort.
+	}
+	try {
+		if (req.session) {
+			req.session.destroy(() => {});
+		}
+	} catch (error) {
+		// Ignore; always respond below.
+	}
+
+	return res.status(200).json(true);
+};
+
+router.get("/logout", logoutHandler);
+router.post("/logout", logoutHandler);
 
 /**
  * Sign in with email and password then returns jwt_token
  */
 router.post(
 	"/signin",
+	strictAuthLimiter,
 	[
 		check(
 			"Email",
@@ -163,11 +205,6 @@ router.post(
 
 			const { Email, Password } = req.body;
 
-			console.log("Is prisma null?", prisma == null);
-
-			// const allUser = await prisma.user.findMany({});
-			// console.log("All users: " + JSON.stringify(allUser));
-
 			const user = await prisma.user.findFirst(
 				{
 					where: {
@@ -176,16 +213,14 @@ router.post(
 				});
 
 			if (!user) {
-				return res.status(400).json({ msg: "Invalid Credentials" });
+				return res.status(401).json({ msg: "Invalid credentials" });
 			}
 
 			const isMatch = await bcrypt.compare(Password, user.password);
 
 			if (!isMatch) {
-				return res.status(400).json({ msg: "Invalid Password" });
+				return res.status(401).json({ msg: "Invalid credentials" });
 			}
-
-			console.warn("User: " + JSON.stringify(user));
 
 			// Return jsonwebtoken (so user can log in straightaway)
 			const payload = {
@@ -195,14 +230,16 @@ router.post(
 				},
 			};
 
-			const tokenExpiresIn = 36000000;
+			const tokenExpiresIn = 86400;
 
 			jwt.sign(
 				payload,
 				process.env.jwtSecret ?? config.get("jwtSecret"),
 				{ expiresIn: tokenExpiresIn },
 				async (error, token) => {
-					if (error) throw error;
+					if (error) {
+						return res.status(500).json({ msg: "Server error" });
+					}
 
 					// Calculate the token expiration date
 					const expirationDate = new Date();
@@ -210,28 +247,27 @@ router.post(
 						expirationDate.getSeconds() + tokenExpiresIn
 					);
 
-					console.log("Updating user with new token");
-
-					// Save token to user entity in db
-					await prisma.user.update({
-						where: {
-							email: Email,
-						},
-						data: {
-							token: token,
-							tokenExpiryDate: expirationDate,
-							// No refresh token (TODO: Need to generate it above when creating the jwt token)
+					try {
+						// Save token to user entity in db
+						await prisma.user.update({
+							where: {
+								email: Email,
+							},
+							data: {
+								token: token,
+								tokenExpiryDate: expirationDate,
+								// No refresh token (TODO: Need to generate it above when creating the jwt token)
+							}
 						}
+						);
+					} catch (updateError) {
+						return res.status(500).json({ msg: "Server error" });
 					}
-					);
 
 					return res.json({ token });
 				}
 			);
-
-			console.log("Done signing in");
 		} catch (error) {
-			console.log(error);
 			return res.status(500).json({ msg: "Server error" });
 		}
 	}
