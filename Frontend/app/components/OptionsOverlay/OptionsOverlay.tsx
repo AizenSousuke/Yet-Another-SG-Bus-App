@@ -71,36 +71,41 @@ const OptionsOverlay = ({
 															!overlayVisible
 														);
 
-														store.dispatch(
-															removeBusStopBus({
-																direction:
-																	GoingOut
-																		? Direction.GoingOut
-																		: Direction.GoingHome,
-																busStopCode:
+														try {
+															const res =
+																await RemoveCodeFromSettings(
+																	auth.token,
 																	code,
-															})
-														);
+																	GoingOut
+																);
 
-														await RemoveCodeFromSettings(
-															auth.token,
-															code,
-															GoingOut
-														)
-															.then(
-																async (res) => {
-																	ToastAndroid.show(
-																		res.msg,
-																		ToastAndroid.SHORT
-																	);
-																}
-															)
-															.catch((error) => {
+															store.dispatch(
+																removeBusStopBus({
+																	direction:
+																		GoingOut
+																			? Direction.GoingOut
+																			: Direction.GoingHome,
+																	busStopCode:
+																		code,
+																})
+															);
+
+															if (res?.msg) {
 																ToastAndroid.show(
-																	error,
+																	res.msg,
 																	ToastAndroid.SHORT
 																);
-															});
+															}
+														} catch (error) {
+															ToastAndroid.show(
+																String(
+																	(error as any)
+																		?.message ??
+																		"Failed to remove bus stop"
+																),
+																ToastAndroid.SHORT
+															);
+														}
 													}}
 												>
 													<ListItem.Subtitle>

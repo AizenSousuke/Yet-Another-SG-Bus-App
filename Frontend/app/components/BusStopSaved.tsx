@@ -2,7 +2,12 @@ import React, { useState, useEffect } from "react";
 import { Text, View } from "react-native";
 import Collapsible from "react-native-collapsible";
 import { Icon, ListItem } from "react-native-elements";
-import { GetBusStop, GetBusStopByCode, GetBusStopDetails } from "../api/api";
+import {
+	GetBusStop,
+	GetBusStopByCode,
+	GetBusStopDetails,
+	GetBusRouteDataWithBusStopCode,
+} from "../api/api";
 import { Pressable } from "react-native";
 import BusStop from "./BusStop";
 import AppStyles from "../../assets/css/AppStyles";
@@ -22,37 +27,100 @@ const BusStopSaved = ({ code, GoingOut }: { code: any; GoingOut: boolean }) => {
 	const [overlayVisible, setOverlayVisible] = useState(false);
 	const [trackingVisible, setTrackingVisible] = useState(false);
 	const [busDetailsData, setBusDetailsData] = useState([]);
+	const [routeHoursByService, setRouteHoursByService] = useState<
+		Record<string, any>
+	>({});
+
+	const fetchRouteHours = async (services: any[], stopCode: any) => {
+		if (!services || services.length === 0) {
+			return;
+		}
+		const entries = await Promise.all(
+			services.map(async (service: any) => {
+				const serviceNo = service?.ServiceNo ?? service?.serviceNo;
+				if (!serviceNo) {
+					return [null, undefined] as const;
+				}
+				try {
+					if (
+						typeof GetBusRouteDataWithBusStopCode !== "function"
+					) {
+						return [String(serviceNo), undefined] as const;
+					}
+					const res: any = await GetBusRouteDataWithBusStopCode(
+						serviceNo,
+						stopCode ?? code
+					);
+					const rows =
+						res?.routes ?? res?.data?.routes ?? res?.data ?? res;
+					return [String(serviceNo), rows] as const;
+				} catch (error) {
+					return [String(serviceNo), undefined] as const;
+				}
+			})
+		);
+		const nextRouteHours: Record<string, any> = {};
+		entries.forEach(([serviceNo, rows]) => {
+			if (serviceNo) {
+				nextRouteHours[serviceNo] = rows;
+			}
+		});
+		if (Object.keys(nextRouteHours).length > 0) {
+			setRouteHoursByService((prev) => ({
+				...prev,
+				...nextRouteHours,
+			}));
+		}
+	};
+
+	const getBusStopData = async () => {
+		GetBusStopByCode?.(code)
+			?.then((res: any) => {
+				// console.log("GetBusStopByCode: " + JSON.stringify(res.busStop));
+				setBusStop(res?.busStop ?? res?.data?.busStop ?? res);
+			})
+			.catch((error: any) => console.error(error));
+		GetBusStop?.(code)
+			?.then((res: any) => {
+				// console.log("GetBusStop: " + JSON.stringify(res.data));
+				const arrivalsData = res?.data ?? res;
+				setBusStopData(arrivalsData);
+				const services =
+					arrivalsData?.Services ?? arrivalsData?.services ?? [];
+				fetchRouteHours(
+					services,
+					arrivalsData?.BusStopCode ??
+						arrivalsData?.busStopCode ??
+						code
+				);
+			})
+			.catch((error: any) => console.error(error));
+		GetBusStopDetails?.(
+			GoingOut
+				? Direction.GoingOut.toString()
+				: Direction.GoingHome.toString(),
+			code
+		)
+			?.then((res: any) => {
+				console.warn(res.data);
+				setBusDetailsData(res.data);
+			})
+			.catch((error: any) =>
+				console.error("Error from GetBusStopDetails", error)
+			);
+	};
 
 	useEffect(() => {
 		console.log("Getting data for " + code);
 		(async () => await getBusStopData())();
 	}, [code]);
 
-	const getBusStopData = async () => {
-		GetBusStopByCode(code)
-			.then((res) => {
-				// console.log("GetBusStopByCode: " + JSON.stringify(res.busStop));
-				setBusStop(res.busStop);
-			})
-			.catch((error) => console.error(error));
-		GetBusStop(code)
-			.then((res) => {
-				// console.log("GetBusStop: " + JSON.stringify(res.data));
-				setBusStopData(res.data);
-			})
-			.catch((error) => console.error(error));
-		GetBusStopDetails(
-			GoingOut
-				? Direction.GoingOut.toString()
-				: Direction.GoingHome.toString(),
-			code
-		)
-			.then((res) => {
-				console.warn(res.data);
-				setBusDetailsData(res.data);
-			})
-			.catch((error) => console.error("Error from GetBusStopDetails", error));
-	};
+	useEffect(() => {
+		const interval = setInterval(() => {
+			getBusStopData();
+		}, 30000);
+		return () => clearInterval(interval);
+	}, [code, GoingOut]);
 
 	return (
 		<View>
@@ -63,7 +131,7 @@ const BusStopSaved = ({ code, GoingOut }: { code: any; GoingOut: boolean }) => {
 				onPress={() => {
 					setIsCollapsed(!isCollapsed);
 					setArrow(!arrow);
-					(async () => await getBusStopData())()
+					(async () => await getBusStopData())();
 				}}
 			>
 				<Icon
@@ -75,13 +143,13 @@ const BusStopSaved = ({ code, GoingOut }: { code: any; GoingOut: boolean }) => {
 					<ListItem.Title>
 						<Text style={AppStyles.busStopName}>
 							{busStop
-								? busStop.description
+								? (busStop as any).description
 								: "No Bus Stop Name provided"}
 						</Text>
 					</ListItem.Title>
 					<ListItem.Subtitle>
 						<Text style={AppStyles.busStopRoadName}>
-							{busStop ? busStop.roadName : "No Address provided"}{" "}
+							{busStop ? (busStop as any).roadName : "No Address provided"}{" "}
 							({code ?? "No Bus Stop Code provided"})
 						</Text>
 					</ListItem.Subtitle>
@@ -91,6 +159,13 @@ const BusStopSaved = ({ code, GoingOut }: { code: any; GoingOut: boolean }) => {
 						trackingVisible={trackingVisible}
 						setTrackingVisible={setTrackingVisible}
 						busDetailsData={busDetailsData}
+						direction={
+							GoingOut
+								? Direction.GoingOut.toString()
+								: Direction.GoingHome.toString()
+						}
+						code={code}
+						onTrackingChanged={() => getBusStopData()}
 					/>
 				) : (
 					<></>
@@ -119,7 +194,10 @@ const BusStopSaved = ({ code, GoingOut }: { code: any; GoingOut: boolean }) => {
 			</ListItem>
 			<Collapsible collapsed={isCollapsed}>
 				{busStopData != null ? (
-					<BusStop busStopData={busStopData} />
+					<BusStop
+						busStopData={busStopData}
+						routeHoursByService={routeHoursByService}
+					/>
 				) : (
 					<Text style={AppStyles.busStopNoData}>No Data</Text>
 				)}
