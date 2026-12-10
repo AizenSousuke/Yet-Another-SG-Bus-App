@@ -1,9 +1,42 @@
 services:
     mongodb:
-        image: mongodb/mongodb-community-server:latest
-        container_name: mongodb
+        image: mongodb/mongodb-community-server:8.0-ubuntu2204
+        hostname: mongodb
+        restart: unless-stopped
+        command: ["--replSet", "replicaSet", "--bind_ip_all"]
         ports:
-            - "27017:27017"
-        command: ["--replSet", "replicaSet"]
+            - "127.0.0.1:27017:27017"
         volumes:
-            - ./init-mongo.sh:/docker-entrypoint-initdb.d/init-mongo.sh:ro
+            - mongo-data:/data/db
+        healthcheck:
+            test: ["CMD-SHELL", "mongosh --quiet --eval \"try { const s = rs.status(); quit(s.ok && s.members.some(m => m.stateStr === 'PRIMARY') ? 0 : 1); } catch (e) { quit(1); }\""]
+            interval: 5s
+            timeout: 5s
+            retries: 12
+            start_period: 10s
+        ulimits:
+            nofile:
+                soft: 64000
+                hard: 64000
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "3"
+
+    # One-off: initiates the single-node replica set once mongod is up
+    # (the 8.0 entrypoint's initdb temp server has replication disabled,
+    # so /docker-entrypoint-initdb.d cannot run rs.initiate). Idempotent:
+    # safe to re-run on every `compose up`.
+    mongo-init:
+        image: mongodb/mongodb-community-server:8.0-ubuntu2204
+        entrypoint: ["bash", "/init/init-mongo.sh"]
+        volumes:
+            - ./init-mongo.sh:/init/init-mongo.sh:ro
+        depends_on:
+            mongodb:
+                condition: service_started
+        restart: "no"
+
+volumes:
+    mongo-data:
