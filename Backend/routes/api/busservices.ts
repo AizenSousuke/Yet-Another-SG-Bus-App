@@ -1,5 +1,3 @@
-import PrismaSingleton from "../../classes/PrismaSingleton";
-
 const mongoose = require("mongoose");
 const axios = require("axios");
 const express = require("express");
@@ -9,7 +7,6 @@ const router = express.Router();
 const config = require("config");
 const auth = require("../../middleware/auth");
 import prisma from "../../classes/PrismaSingleton";
-// const prisma = PrismaSingleton.getPrisma();
 
 const header = {
 	Accept: "application/json",
@@ -18,7 +15,7 @@ const header = {
 
 const getBusServices = async (skip = null) => {
 	const res = await axios.get(
-		"http://datamall2.mytransport.sg/ltaodataservice/BusServices",
+		"https://datamall2.mytransport.sg/ltaodataservice/BusServices",
 		{ headers: header, params: { $skip: skip } }
 	);
 	return res.data;
