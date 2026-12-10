@@ -8,9 +8,7 @@ const User = require("../../models/User").default;
 import mongoose from "mongoose";
 import { check, validationResult } from "express-validator";
 import Util from "../../util/Util";
-import PrismaSingleton from "../../classes/PrismaSingleton";
 import prisma from "../../classes/PrismaSingleton";
-// const prisma = PrismaSingleton.getPrisma();
 
 const header = {
 	Accept: "application/json",
@@ -144,7 +142,7 @@ export default router;
 
 // 		await axios
 // 			.get(
-// 				"http://datamall2.mytransport.sg/ltaodataservice/BusStops",
+// 				"https://datamall2.mytransport.sg/ltaodataservice/BusStops",
 // 				{ headers: header, params: { $skip: skip } }
 // 			)
 // 			.then(async (response) => {
@@ -182,12 +180,14 @@ export async function getPromisesForAllBusStopsFromLTADataMallAPI(res) {
         await Util.delay(100); 
 
         const requests = Array.from({ length: maxParallelRequests }, (_, i) =>
-            axios.get("http://datamall2.mytransport.sg/ltaodataservice/BusStops", {
+            axios.get("https://datamall2.mytransport.sg/ltaodataservice/BusStops", {
                 headers: header,
                 params: { $skip: skip + i * skipBy }
             }).catch(error => {
+                // Throw instead of returning an empty page: callers (seed)
+                // must abort rather than treat a failed fetch as end-of-data.
                 console.error(`Error fetching skip=${skip + i * skipBy}:`, error.message);
-                return { data: { value: [] } }; // Prevent breaking the loop
+                throw error;
             })
         );
 
@@ -214,12 +214,14 @@ export async function getPromisesForAllBusServicesFromLTADataMallAPI(res) {
         await Util.delay(100); 
 
         const requests = Array.from({ length: maxParallelRequests }, (_, i) =>
-            axios.get("http://datamall2.mytransport.sg/ltaodataservice/BusServices", {
+            axios.get("https://datamall2.mytransport.sg/ltaodataservice/BusServices", {
                 headers: header,
                 params: { $skip: skip + i * skipBy }
             }).catch(error => {
+                // Throw instead of returning an empty page: callers (seed)
+                // must abort rather than treat a failed fetch as end-of-data.
                 console.error(`Error fetching skip=${skip + i * skipBy}:`, error.message);
-                return { data: { value: [] } }; // Prevent breaking the loop
+                throw error;
             })
         );
 

@@ -1,101 +1,184 @@
 /**
- * Prisma seed file
- * 
- * TODO: Use axios to get data from LTA Data Mall and populate the database accordingly
+ * Prisma seed: refresh BusStop/BusService/BusRoute reference data from the
+ * LTA DataMall API.
+ *
+ * Prerequisites: MongoDB replica set running (transactions require one),
+ * DATABASE_URL set (Backend/.env), `yarn db` pushed the schema, and the
+ * LTA API key available via LTADataMallAPI env var or Backend/config.
+ *
+ * Design: fetch + validate EVERYTHING before the first write, then load in
+ * 1,000-row chunks. There is deliberately no outer $transaction: MongoDB
+ * aborts transactions after 60s / ~1,000 docs, and network fetches must
+ * never run inside one. Each createMany chunk is its own short transaction.
+ * Re-running the seed converges: each collection is cleared right before
+ * its chunked reload.
  */
-import PrismaSingleton from "../classes/PrismaSingleton";
-import { getPromisesForAllBusServicesFromLTADataMallAPI, getPromisesForAllBusStopsFromLTADataMallAPI } from "../routes/api/admin";
+import "dotenv/config";
+import prisma, { disconnectPrisma } from "../classes/PrismaSingleton";
+import {
+	getPromisesForAllBusServicesFromLTADataMallAPI,
+	getPromisesForAllBusStopsFromLTADataMallAPI,
+} from "../routes/api/admin";
 import { getPromisesForAllBusRoutesFromLTADataMallAPI } from "../routes/api/busroutes";
-import prisma from "../classes/PrismaSingleton";
 
-(async () => {
-    // Using prisma.$transaction to do all db operations in 1 call
-    console.log("Seeding data in MongoDB");
-    // const prisma = PrismaSingleton.getPrisma();
+const CHUNK_SIZE = 1000;
 
-    console.log("Starting transaction");
+function dedupeBy<T>(rows: T[], keyOf: (row: T) => string): T[] {
+	const byKey = new Map<string, T>();
+	for (const row of rows) {
+		byKey.set(keyOf(row), row);
+	}
+	return Array.from(byKey.values());
+}
 
-    await prisma.$transaction(async transaction => {
-        console.log("Transaction started");
+function chunk<T>(rows: T[], size: number): T[][] {
+	const chunks: T[][] = [];
+	for (let i = 0; i < rows.length; i += size) {
+		chunks.push(rows.slice(i, i + size));
+	}
+	return chunks;
+}
 
-        let { arrayOfBusStops } = await getPromisesForAllBusStopsFromLTADataMallAPI(null);
-        let { arrayOfBusServices } = await getPromisesForAllBusServicesFromLTADataMallAPI(null);
-        let { arrayOfBusRoutes } = await getPromisesForAllBusRoutesFromLTADataMallAPI(null);
+async function reloadInChunks(
+	label: string,
+	rows: Record<string, unknown>[],
+	deleteMany: () => Promise<unknown>,
+	createMany: (data: Record<string, unknown>[]) => Promise<{ count: number }>,
+) {
+	await deleteMany();
+	let loaded = 0;
+	for (const batch of chunk(rows, CHUNK_SIZE)) {
+		const { count } = await createMany(batch);
+		loaded += count;
+		console.log(`[${label}] ${loaded}/${rows.length}`);
+	}
+}
 
-        console.log("All promises has ran");
+async function ensureGeoIndex() {
+	// $geoNear (/api/busstops/nearest) requires this index. Prisma's @@index
+	// cannot express "2dsphere" on a Json field in v6, so it is created
+	// explicitly here — idempotent, and outside any transaction.
+	await prisma.$runCommandRaw({
+		createIndexes: "BusStop",
+		indexes: [
+			{
+				key: { location: "2dsphere" },
+				name: "location_2dsphere",
+			},
+		],
+	});
+}
 
-        await transaction.busStop.deleteMany({});
-        await transaction.busService.deleteMany({});
-        await transaction.busRoute.deleteMany({});
+async function main() {
+	console.log("Fetching LTA DataMall reference data...");
+	const { arrayOfBusStops } = await getPromisesForAllBusStopsFromLTADataMallAPI(null);
+	const { arrayOfBusServices } = await getPromisesForAllBusServicesFromLTADataMallAPI(null);
+	const { arrayOfBusRoutes } = await getPromisesForAllBusRoutesFromLTADataMallAPI(null);
 
-        // Prepare the data for `createMany`
-        const busStopsData = arrayOfBusStops.map((busStop) => ({
-            busStopCode: busStop.BusStopCode,
-            location: {
-                type: "Point",
-                coordinates: [busStop.Longitude, busStop.Latitude] // Ensure correct order: [longitude, latitude]
-            },
-            description: busStop.Description,
-            roadName: busStop.RoadName
-        }));
+	// Transform + validate before any writes.
+	const busStopsData = arrayOfBusStops
+		.map((busStop: any) => ({
+			busStopCode: String(busStop.BusStopCode),
+			location: {
+				type: "Point",
+				coordinates: [Number(busStop.Longitude), Number(busStop.Latitude)],
+			},
+			description: busStop.Description,
+			roadName: busStop.RoadName,
+		}))
+		.filter(
+			(row: any) =>
+				Number.isFinite(row.location.coordinates[0]) &&
+				Number.isFinite(row.location.coordinates[1]) &&
+				Math.abs(row.location.coordinates[0]) <= 180 &&
+				Math.abs(row.location.coordinates[1]) <= 90,
+		);
+	const validStops = dedupeBy(busStopsData, (row) => row.busStopCode);
+	const stopCodes = new Set(validStops.map((row) => row.busStopCode));
 
-        // Note: Not persisted in DB. Need to use mongosh
-        //  yasgbadocker> db.BusStop.createIndex({ location: "2dsphere" }, { name: "location_2dsphere" })
-        await prisma.$runCommandRaw({
-            createIndexes: "busStop",
-            indexes: [
-                {
-                    key: { location: "2dsphere" },
-                    name: "location_2dsphere"
-                }
-            ]
-        });
+	const busServicesData = dedupeBy(
+		arrayOfBusServices.map((busService: any) => ({
+			serviceNo: String(busService.ServiceNo),
+			operator: busService.Operator,
+			direction: Number(busService.Direction),
+			category: busService.Category,
+			originCode: busService.OriginCode,
+			destinationCode: busService.DestinationCode,
+			am_peak_freq: busService.AM_Peak_Freq,
+			am_offpeak_freq: busService.AM_Offpeak_Freq,
+			pm_peak_freq: busService.PM_Peak_Freq,
+			pm_offpeak_freq: busService.PM_Offpeak_Freq,
+			loopDesc: busService.LoopDesc,
+		})),
+		(row) => `${row.serviceNo}|${row.direction}`,
+	);
 
-        const busServicesData = arrayOfBusServices.map((busServices) => ({
-            serviceNo: busServices.ServiceNo,
-            operator: busServices.Operator,
-            direction: busServices.Direction,
-            category: busServices.Category,
-            originCode: busServices.OriginCode,
-            destinationCode: busServices.DestinationCode,
-            am_peak_freq: busServices.AM_Peak_Freq,
-            am_offpeak_freq: busServices.AM_Offpeak_Freq,
-            pm_peak_freq: busServices.PM_Peak_Freq,
-            pm_offpeak_freq: busServices.PM_Offpeak_Freq,
-            loopDesc: busServices.LoopDesc
-        }));
+	const allRoutesData = dedupeBy(
+		arrayOfBusRoutes.map((busRoute: any) => ({
+			serviceNo: String(busRoute.ServiceNo),
+			operator: busRoute.Operator,
+			direction: Number(busRoute.Direction),
+			stopSequence: Number(busRoute.StopSequence),
+			busStopCode: String(busRoute.BusStopCode),
+			distance: Number(busRoute.Distance),
+			wd_firstBus: busRoute.WD_FirstBus,
+			wd_lastBus: busRoute.WD_LastBus,
+			sat_firstBus: busRoute.SAT_FirstBus,
+			sat_lastBus: busRoute.SAT_LastBus,
+			sun_firstBus: busRoute.SUN_FirstBus,
+			sun_lastBus: busRoute.SUN_LastBus,
+		})),
+		(row) => `${row.serviceNo}|${row.direction}|${row.busStopCode}`,
+	);
+	const busRoutesData = allRoutesData.filter((row) => {
+		if (stopCodes.has(row.busStopCode)) return true;
+		console.warn(`Dropping orphan BusRoute ${row.serviceNo} -> ${row.busStopCode} (unknown stop)`);
+		return false;
+	});
 
-        const busRoutesData = arrayOfBusRoutes.map((busRoutes) => ({
-            serviceNo: busRoutes.ServiceNo,
-            operator: busRoutes.Operator,
-            direction: busRoutes.Direction,
-            stopSequence: busRoutes.StopSequence,
-            busStopCode: busRoutes.BusStopCode,
-            distance: busRoutes.Distance,
-            wd_firstBus: busRoutes.WD_FirstBus,
-            wd_lastBus: busRoutes.WD_LastBus,
-            sat_firstBus: busRoutes.SAT_FirstBus,
-            sat_lastBus: busRoutes.SAT_LastBus,
-            sun_firstBus: busRoutes.SUN_FirstBus,
-            sun_lastBus: busRoutes.SUN_LastBus
-        }));
+	console.log(
+		`Fetched stops=${arrayOfBusStops.length} services=${arrayOfBusServices.length} routes=${arrayOfBusRoutes.length}; ` +
+			`valid stops=${validStops.length} services=${busServicesData.length} routes=${busRoutesData.length}`,
+	);
 
-        // Use createMany to insert the bus stops in bulk
-        await transaction.busStop.createMany({
-            data: busStopsData
-        });
+	if (!validStops.length || !busServicesData.length || !busRoutesData.length) {
+		throw new Error("Incomplete LTA fetch — aborting before any writes");
+	}
 
-        await transaction.busService.createMany({
-            data: busServicesData
-        });
+	await ensureGeoIndex();
 
-        await transaction.busRoute.createMany({
-            data: busRoutesData
-        });
+	await reloadInChunks(
+		"BusStop",
+		validStops,
+		() => prisma.busStop.deleteMany({}),
+		(data) => prisma.busStop.createMany({ data: data as any }),
+	);
+	await reloadInChunks(
+		"BusService",
+		busServicesData,
+		() => prisma.busService.deleteMany({}),
+		(data) => prisma.busService.createMany({ data: data as any }),
+	);
+	await reloadInChunks(
+		"BusRoute",
+		busRoutesData,
+		() => prisma.busRoute.deleteMany({}),
+		(data) => prisma.busRoute.createMany({ data: data as any }),
+	);
 
-        console.log("Seeding completed");
-    }, {
-        // In ms
-        timeout: 1000 * 60 * 10
-    });
-})();
+	console.log(
+		`Seed complete: BusStop=${await prisma.busStop.count()} ` +
+			`BusService=${await prisma.busService.count()} ` +
+			`BusRoute=${await prisma.busRoute.count()}`,
+	);
+}
+
+main()
+	.then(async () => {
+		await disconnectPrisma();
+	})
+	.catch(async (e) => {
+		console.error(e);
+		await disconnectPrisma();
+		process.exit(1);
+	});

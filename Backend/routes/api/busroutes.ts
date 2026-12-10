@@ -4,11 +4,9 @@ import axios from "axios";
 import config from "config";
 import auth from "../../middleware/auth";
 import Util from "../../util/Util";
-import PrismaSingleton from "../../classes/PrismaSingleton";
 const BusRoutes = require("../../models/DataMall/BusRoutes").default;
 const { CatchError } = require("../../util/ErrorUtil").default;
 import prisma from "../../classes/PrismaSingleton";
-// const prisma = PrismaSingleton.getPrisma();
 
 const header = {
 	Accept: "application/json",
@@ -131,7 +129,7 @@ export default router;
 
 // 		await axios
 // 			.get(
-// 				"http://datamall2.mytransport.sg/ltaodataservice/BusRoutes",
+// 				"https://datamall2.mytransport.sg/ltaodataservice/BusRoutes",
 // 				{ headers: header, params: { $skip: skip } }
 // 			)
 // 			.then(async (response) => {
@@ -169,12 +167,14 @@ export async function getPromisesForAllBusRoutesFromLTADataMallAPI(res) {
         await Util.delay(100); 
 
         const requests = Array.from({ length: maxParallelRequests }, (_, i) =>
-            axios.get("http://datamall2.mytransport.sg/ltaodataservice/BusRoutes", {
+            axios.get("https://datamall2.mytransport.sg/ltaodataservice/BusRoutes", {
                 headers: header,
                 params: { $skip: skip + i * skipBy }
             }).catch(error => {
+                // Throw instead of returning an empty page: callers (seed)
+                // must abort rather than treat a failed fetch as end-of-data.
                 console.error(`Error fetching skip=${skip + i * skipBy}:`, error.message);
-                return { data: { value: [] } }; // Prevent breaking the loop
+                throw error;
             })
         );
 

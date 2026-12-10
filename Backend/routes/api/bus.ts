@@ -17,7 +17,7 @@ const header = {
  */
 const details = async (busStopCode, serviceNo = null) => {
 	const res = await axios.get(
-		"http://datamall2.mytransport.sg/ltaodataservice/BusArrivalv2",
+		"https://datamall2.mytransport.sg/ltaodataservice/BusArrivalv2",
 		{
 			headers: header,
 			params: { BusStopCode: busStopCode, serviceNo: serviceNo },

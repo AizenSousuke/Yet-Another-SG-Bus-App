@@ -45,8 +45,8 @@ dev-nik-ai/                        repo root
 ├── Backend/                       Express + TS API  (port 8080)
 │   ├── server.ts                  entry: middleware, Passport/Facebook, route mounts, listen
 │   ├── db.ts                      Mongoose connect (mongoURI from env or `config`); logs raw URI ⚠️
-│   ├── docker-compose-mongo.yml   local Mongo (replica set) for transactions/Prisma
-│   ├── init-mongo.sh              replica-set rs.initiate helper
+│   ├── docker-compose-mongo.yml   single-node replica-set Mongo (pinned 8.0, loopback, named volume, mongo-init service)
+│   ├── init-mongo.sh              run by mongo-init service: rs.initiate (127.0.0.1 member) + wait for PRIMARY
 │   ├── jest.config.js             ts-jest, global Prisma test setup/teardown
 │   ├── tsconfig.json, package.json, yarn.lock   (no name/version/engines; outDir dist/, strict off)
 │   ├── classes/                   PrismaSingleton.ts (exports shared PrismaClient; old class commented out),
@@ -136,20 +136,35 @@ Shared shapes `StandardAPIResponse`/`StandardAPIError` and `Util.delay` exist bu
   business key `busStopCode`, cascade delete; no unique on `(serviceNo, busStopCode)`), `BusStopService`
   (join table, `@@unique([busStopSettingId, busServiceId])`), `BusStopSetting` (`@@unique([busStopId, userId])`,
   cascades). All IDs: ObjectId strings.
-- **Seed** (`prisma/seed.ts`): full refresh — fetch BusStops/BusServices via helpers in `routes/api/admin.ts`
-  and BusRoutes via `routes/api/busroutes.ts` (LTA pagination: `$skip` 500 ×2 parallel, 100ms delay), then in
-  **one 10-minute interactive transaction**: `deleteMany` all three collections (cascade may wipe saved user
-  `BusStopSetting`s — *inferred, unverified*), create the `2dsphere` index on `busStop.location` itself
-  (`$runCommandRaw`, lines 44–52 — the README mongosh step is now only a fallback; the seed's own comment is
-  stale), then `createMany`. **Not upsert.**
-- Scripts (`Backend/package.json`): `yarn generate` / `yarn db` concat `prisma/*.prisma` →
-  `tmp/schemaCombined.prisma` (the schema-folder preview is effectively unused by the scripts), `yarn seed`
-  (`ts-node prisma/seed.ts`). ⚠️ Unix-only (`rm -rf`/`cat`) — Git Bash/WSL on Windows.
+- **Seed** (`prisma/seed.ts`, rewritten 2026-12-10): fetch BusStops/BusServices via helpers in
+  `routes/api/admin.ts` and BusRoutes via `routes/api/busroutes.ts` (LTA pagination: `$skip` 500 ×2 parallel,
+  100ms delay; helpers now **throw** on fetch errors instead of returning an empty page). **All fetching,
+  deduping (by business key), coordinate coercion/validation and orphan-route filtering happen before any
+  write**; an empty dataset aborts before touching the DB. The `2dsphere` index is created on collection
+  **`BusStop`** (exact case — was `busStop`, a silent no-op bug) via `$runCommandRaw`, outside any
+  transaction. Writes are per-collection `deleteMany` + chunked `createMany` (1,000 rows/chunk, each chunk
+  its own short transaction) — **no outer interactive transaction** (MongoDB aborts >60s/~1,000-doc
+  transactions; the old seed wrapped network fetches + ~40k writes in one). All LTA endpoints use
+  **`https://`** (verified 2026-12-10: `http://` returns Akamai 403, `https://` returns 200). Still a wipe-and-reload
+  (**not upsert**; cascade may wipe saved user `BusStopSetting`s — *inferred, unverified*), followed by
+  `disconnectPrisma()` / exit-code handling via `main().then().catch()`. `import "dotenv/config"` is first
+  so `DATABASE_URL`/`LTADataMallAPI` load from `Backend/.env`.
+- Scripts (`Backend/package.json`, updated 2026-12-10): Prisma **6.19.0** (latest v6 — per Prisma docs,
+  MongoDB support in v7 is not ready; stay on 6.x). Multi-file schema is GA since 6.7, so the schema lives
+  natively in `prisma/` (`"prisma": { "schema": "./prisma", "seed": "ts-node prisma/seed.ts" }`):
+  `yarn generate` = `prisma generate`, `yarn db` = `prisma db push` (creates collections + unique indexes;
+  MongoDB has no Prisma Migrate), `yarn seed` = `prisma db seed`. No more `rm`/`cat` concat — works in
+  cmd/PowerShell. `yarn test:integration` runs the singleton CRUD integration test (§3.4).
 - **Mongoose**: `db.ts` connects (`env mongoURI` ?? `config.get("mongoURI")`, **logs the raw connection
   string** — credential leak risk) but **0 active models**: `models/User.ts`, `Settings.ts`,
   `DataMall/{BusStop,BusRoutes,BusServices}.ts` are 100% commented out; `models/BusStopBuses.ts` is a plain
   TS interface/class used as a type by `settings.ts`. `interfaces/IUser.ts` mirrors Prisma User but is unused.
-- Local DB: `docker-compose-mongo.yml` (mongo + replicaSet, port 27017) + `init-mongo.sh` (`rs.initiate`).
+- Local DB: `docker-compose-mongo.yml` (single-node replicaSet, pinned `8.0-ubuntu2204`, `hostname: mongodb`,
+  loopback-only `127.0.0.1:27017`, named volume `mongo-data`, PRIMARY healthcheck) + a one-off `mongo-init`
+  service running `init-mongo.sh` (`rs.initiate` with member `127.0.0.1:27017`, then wait for PRIMARY).
+  The init service exists because the 8.0 image's entrypoint starts its initdb temp server **without**
+  replication, so `/docker-entrypoint-initdb.d` scripts cannot `rs.initiate` (verified against 8.0.40
+  logs, 2026-12-10). No auth (dev-only, loopback-bound).
 
 ### 3.4 Backend tests (Jest + ts-jest) — several stale/broken *(reasoned from source, not run)*
 - Global setup (`tests/prisma-environment-setup.ts`): in-memory 2-node replica set, rewrites `DATABASE_URL`,
@@ -296,13 +311,18 @@ Without `Backend/config/` the `config` package fails at import.
 ## 8. Runbook (corrected from README)
 
 ```bash
-# 1) Backend config: create Backend/config/default.json (+ test.json = {}) — see §3.5; set DATABASE_URL for Prisma
-# 2) Frontend config: create Frontend/app.config.js (JS, not .json) from README snippet — see §4.3
+# 1) Backend config: create Backend/config/default.json (+ test.json = {}) — see §3.5
+# 2) Backend env: create Backend/.env (gitignored) with DATABASE_URL for Prisma, e.g. for the host-side
+#    backend against the Docker Mongo below:
+#      DATABASE_URL="mongodb://127.0.0.1:27017/yasgba?replicaSet=replicaSet&directConnection=true"
+#      LTADataMallAPI="<key>"     # seed reads this from env first (config fallback otherwise)
+# 3) Frontend config: create Frontend/app.config.js (JS, not .json) from README snippet — see §4.3
 yarn install                                   # root postinstall installs Backend + Frontend too
-# DB (preferred — replica set auto-initiated):
-docker compose -f Backend/docker-compose-mongo.yml up -d
-# (README's bare `docker run … --replSet` never runs rs.initiate — Prisma transactions need it)
-cd Backend && yarn generate && yarn db && yarn seed   # seed itself creates the 2dsphere index
+# DB (single-node replica set; mongo-init initiates it, healthcheck gates on PRIMARY):
+docker compose -f Backend/docker-compose-mongo.yml up -d --wait
+# ⚠️ Switching from the old compose (container-layer data, no volume) to this named volume orphans the
+#    old container's data — re-seed after switching. Old container: `docker stop mongodb` first (port clash).
+cd Backend && yarn generate && yarn db && yarn seed   # seed itself creates the 2dsphere index on "BusStop"
 cd Backend && yarn start                       # ⚠️ root `yarn backend`/`yarn start` target missing server.js
 yarn frontend                                  # adb reverse + Expo dev-client on Android emulator
 ```
@@ -430,3 +450,41 @@ flowchart LR
   ask -->|"approved"| commit --> mr --> review --> clean
   ask -->|"not yet"| impl
 ```
+
+## 12. Implementation note (2026-12-10) — Prisma/Mongo/seed fixes
+
+Implemented and verified in the `dev-nik/ai/fixing` worktree (see `./prisma/seed.ts`, `classes/PrismaSingleton.ts`,
+`docker-compose-mongo.yml`, `tests/prismaSingleton.integration.test.ts`):
+
+- **Prisma 6.5.0 → 6.19.0** (latest v6; v7 MongoDB support not ready per Prisma docs — the
+  `package.json#prisma` deprecation warning is a v7-migration notice, harmless on 6.x). Schema-folder
+  scripts replace the Unix `cat`/`rm` concat; `prismaSchemaFolder` preview flag removed (GA since 6.7).
+- **Singleton tidied in place**: dead class/imports removed, `globalThis` cache, env-based logs, new
+  `disconnectPrisma()` wired into `server.ts` (SIGINT/SIGTERM graceful shutdown) and `seed.ts`
+  (`main()` pattern). **No `PrismaSingleton` references remain** outside git history.
+- **Seed Stage 1**: no outer long transaction — fetch/validate/dedupe first, chunked (1,000)
+  `createMany` per collection, 2dsphere index on **`BusStop`** (was `busStop` — case bug made it a no-op
+  on a stray empty collection). LTA fetchers now throw on page errors instead of returning `[]`, and all
+  LTA endpoints use `https://` (`http://` verified Akamai-403). **Full production seed run 2026-12-10**
+  against local Docker DB `yasgbadocker`: first attempt aborted before any writes on the http 403
+  (existing counts intact — abort-before-write proven live); after the https fix, completed in ~27s with
+  **BusStop=5,210, BusService=805, BusRoute=26,711** (from 5,156/745/25,935). Local-config gotcha:
+  a `//` comment line inside `Backend/config/default.json` makes node-config throw — removed locally.
+- **Jest global setup fixed**: single-node in-memory replica set (`count: 1`), awaited
+  `generate`+`db push` via the schema folder, no post-push `dropDatabase`, setup/teardown share state via
+  `globalThis` (Jest never passes globalSetup's return to teardown). New
+  `tests/prismaSingleton.integration.test.ts` (**7/7 passing**, `yarn test:integration`): CRUD against a
+  temporary seeded DB through the real singleton, unique-index enforcement, `$transaction` commit,
+  `$geoNear` after index creation, disconnect/reconnect. Other suites remain stale/broken as in §3.4.
+- **Docker verified on a fresh volume** (8.0.40): `up -d --wait` healthy (mongodb PRIMARY member
+  `127.0.0.1:27017`, mongo-init exited 0), `db push` created all 8 collections, indexes
+  `_id_`, `BusStop_busStopCode_key`, `location_2dsphere` present, `$geoNear` smoke query returned the
+  inserted stop. Your pre-existing `mongodb` container was stopped for the test and restarted untouched.
+- **`tsc --noEmit`: 11 baseline errors → 10** (zero new; the `auth.ts` missing-`User`-export error fixed
+  by proper client generation; remaining 10 are pre-existing stale test files).
+
+**Newly flagged (not fixed, pre-existing):** `User.socialId` and `User.token` are optional-but-`@unique`;
+MongoDB unique indexes are non-sparse, so **only one user document may omit either field** — the second
+such user fails with P2002 (caught by the integration test). Production user creation should always set
+both, or the schema needs a sparse-index workaround. Stage 2 (separate change): business-key `@@unique`s
+(`BusService`, `BusRoute`) + upsert-based seeding to preserve user settings, fetcher extraction.
