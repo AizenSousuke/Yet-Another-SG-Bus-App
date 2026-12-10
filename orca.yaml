@@ -1,4 +1,19 @@
 worktree:
   sharedDirectories:
+    # Dependencies - every package (bare entries alone only cover the root)
     - node_modules
+    - Backend/node_modules
+    - Frontend/node_modules
+    # Caches - top level, plus each package; caches inside node_modules
+    # are covered by sharing the parent node_modules directory above
     - .cache
+    - Backend/.cache
+    - Frontend/.cache
+    # Gitignored local configuration (Backend/config, Frontend/app.config.js,
+    # .env files) is copied per-worktree via .worktreeinclude instead - see
+    # that file. Shared directories here are directories only.
+    # Expo / Gradle caches
+    - Frontend/.expo
+    - Frontend/.expo-shared
+    - Frontend/android/.gradle
+    - Frontend/android/app/build
