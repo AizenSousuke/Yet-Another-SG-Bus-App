@@ -7,7 +7,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 const persistConfig = {
     key: 'root',
     version: 1,
-    storage: AsyncStorage
+    storage: AsyncStorage,
+    // Never persist the auth token (held in secure storage instead).
+    blacklist: ['home']
 }
 
 const persistedReducer = persistReducer(persistConfig, rootReducer);

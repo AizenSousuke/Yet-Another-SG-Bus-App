@@ -101,6 +101,7 @@ Ensure that the android emulator with expo installed is running already.
 Open up terminal in the application's root directory and run the following commands:
 
 ## Install all dependencies
+> Requires **Node.js 22.24.0** (see `.nvmrc` / `.node-version`; run `nvm use` first). Older Node 18 installs fail in current transitive dependencies (e.g. `tar` requires Node >=22, and `node-gyp` auto-install is incompatible).
 ```
 yarn install
 ```

@@ -2,6 +2,7 @@
 
 *\config
 .env*
+!Backend/.env.example
 
 # dependencies
 /node_modules

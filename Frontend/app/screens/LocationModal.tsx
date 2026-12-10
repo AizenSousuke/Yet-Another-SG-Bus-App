@@ -22,13 +22,16 @@ export const LocationModal = () => {
 	});
 	const [nearbyBusStops, setNearbyBusStops] = useState([]);
 	const [refreshing, setRefreshing] = useState(false);
+	const [error, setError] = useState<string | null>(null);
 
 	const mapRef = useRef(null);
 	const markerRef = useRef([]);
 
 	useEffect(() => {
 		(async () => {
-			await GetLocationAndUpdate();
+			await GetLocationAndUpdate().catch(() => {
+				// Error state/toast already set by GetLocationAndUpdate.
+			});
 		})();
 	}, []);
 
@@ -66,22 +69,26 @@ export const LocationModal = () => {
 	};
 
 	const GetLocationAndUpdate = async () => {
-		await GetLocation().then(async (loc) => {
+		try {
+			const loc = await GetLocation();
 			if (loc) {
-				// Get nearby bus stops
+				// Get nearby bus stops (throws on failure)
 				const stops = await API.GetNearbyBusStop(
 					loc.longitude,
 					loc.latitude
 				);
-
-				// console.log(stops.busStopsNearby[0]);
-				// console.log(JSON.stringify(stops));
-
-				if (stops.busStopsNearby) {
-					setNearbyBusStops(stops.busStopsNearby);
-				}
+				setNearbyBusStops(stops?.busStopsNearby ?? []);
+				setError(null);
 			}
-		});
+		} catch (err: any) {
+			console.error(err);
+			const message =
+				err?.message ?? "Failed to get nearby bus stops";
+			setError(message);
+			setNearbyBusStops([]);
+			ToastAndroid.show(message, ToastAndroid.SHORT);
+			throw err;
+		}
 	};
 
 	const mapStyles = StyleSheet.create({
@@ -132,19 +139,18 @@ export const LocationModal = () => {
 					<RefreshControl
 						refreshing={refreshing}
 						onRefresh={() => {
+							setRefreshing(true);
 							GetLocationAndUpdate()
 								.then(() => {
 									ToastAndroid.show(
 										"Updated",
 										ToastAndroid.SHORT
 									);
-									setRefreshing(false);
 								})
-								.catch((error) => {
-									ToastAndroid.show(
-										error,
-										ToastAndroid.SHORT
-									);
+								.catch(() => {
+									// Already toasted / error state set.
+								})
+								.finally(() => {
 									setRefreshing(false);
 								});
 						}}
@@ -166,8 +172,8 @@ export const LocationModal = () => {
 				)}
 				ListEmptyComponent={
 					<Text style={{ textAlign: "center" }}>
-						There are no bus stops nearby. Please set the location
-						in the map and swipe down to refresh the list.
+						{error ??
+							"There are no bus stops nearby. Please set the location in the map and swipe down to refresh the list."}
 					</Text>
 				}
 			/>

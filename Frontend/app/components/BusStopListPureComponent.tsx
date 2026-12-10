@@ -3,7 +3,7 @@ import { Pressable, Text, ToastAndroid, View } from "react-native";
 import Collapsible from "react-native-collapsible";
 import { Icon, ListItem, Overlay } from "react-native-elements";
 import AppStyles from "../../assets/css/AppStyles";
-import { AddCodeToSettings, GetBusStop, SaveSettings } from "../api/api";
+import { AddCodeToSettings, GetBusStop } from "../api/api";
 import AuthConsumer from "../context/AuthContext";
 import BusStop from "./BusStop";
 import SettingsConsumer from "../context/SettingsContext";
@@ -145,13 +145,6 @@ export default class BusStopListPureComponent extends PureComponent<
 												return (
 												<AuthConsumer>
 													{(auth) => {
-														console.log(
-															"Auth: " + JSON.stringify(auth)
-														);
-														console.log(
-															"Auth token: " +
-																JSON.stringify(auth.token)
-														);
 														return (
 															<View>
 																<ListItem
@@ -174,10 +167,6 @@ export default class BusStopListPureComponent extends PureComponent<
 																					!state.overlayVisible,
 																			}),
 																			() => {
-																				// SaveSettings(
-																				// 	auth.token,
-																				// 	code
-																				// )
 																				AddCodeToSettings(
 																					auth.token,
 																					code
@@ -186,10 +175,12 @@ export default class BusStopListPureComponent extends PureComponent<
 																						(
 																							res
 																						) => {
-																							ToastAndroid.show(
-																								res.msg,
-																								ToastAndroid.SHORT
-																							);
+																							if (res?.msg) {
+																								ToastAndroid.show(
+																									res.msg,
+																									ToastAndroid.SHORT
+																								);
+																							}
 
 																							// Refresh state
 																							settings?.updateSettings();
@@ -227,11 +218,6 @@ export default class BusStopListPureComponent extends PureComponent<
 																					!state.overlayVisible,
 																			}),
 																			() => {
-																				// SaveSettings(
-																				// 	auth.token,
-																				// 	code,
-																				// 	false
-																				// )
 																				AddCodeToSettings(
 																					auth.token,
 																					code,
@@ -241,10 +227,12 @@ export default class BusStopListPureComponent extends PureComponent<
 																						(
 																							res
 																						) => {
-																							ToastAndroid.show(
-																								res.msg,
-																								ToastAndroid.SHORT
-																							);
+																							if (res?.msg) {
+																								ToastAndroid.show(
+																									res.msg,
+																									ToastAndroid.SHORT
+																								);
+																							}
 																							
 																							// Refresh state
 																							settings?.updateSettings();
