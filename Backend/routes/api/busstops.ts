@@ -3,9 +3,7 @@ const router = express.Router();
 import { check, validationResult } from "express-validator";
 import axios from "axios";
 import config from "config";
-import PrismaSingleton from "../../classes/PrismaSingleton";
 import prisma from "../../classes/PrismaSingleton";
-// const prisma = PrismaSingleton.getPrisma();
 
 const header = {
 	Accept: "application/json",
@@ -14,7 +12,7 @@ const header = {
 
 const getBusStopDetails = async (stop) => {
 	const res = await axios.get(
-		"http://datamall2.mytransport.sg/ltaodataservice/BusArrivalv2",
+		"https://datamall2.mytransport.sg/ltaodataservice/BusArrivalv2",
 		{ headers: header, params: { BusStopCode: stop } }
 	);
 	return res.data;
