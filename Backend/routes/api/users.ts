@@ -7,6 +7,7 @@ import config from "config";
 import jwt from "jsonwebtoken";
 import authMiddleware from "../../middleware/auth";
 import prisma from "../../classes/PrismaSingleton";
+import { getTokenExpirySeconds } from "./auth";
 
 router.get("/", authMiddleware, async (req: any, res) => {
 	try {
@@ -107,7 +108,7 @@ router.post(
 				},
 			};
 
-			const tokenExpiresIn = 86400;
+			const tokenExpiresIn = getTokenExpirySeconds();
 
 			jwt.sign(
 				payload,

@@ -40,5 +40,5 @@ export default async () => {
 	(globalThis as any).__TEST_PRISMA__ = prisma;
 	(globalThis as any).__TEST_MONGO_REPLSET__ = mongod;
 
-	console.log("Prisma test environment ready:", process.env.DATABASE_URL);
+	console.log("Prisma test environment ready");
 };
