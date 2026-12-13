@@ -86,6 +86,16 @@ Frontend/   Expo 50 / React Native 0.73 app — TRUE entry is index.js (Provider
   defined in the gitignored `app.config.js` (absent in a fresh checkout; README wrongly calls it
   `app.config.json`). `MAPBOX` in that snippet is a dead key — no code reads it.
 - Dev loop: emulator/device + `adb reverse tcp:8080 tcp:8080` so the app can reach the backend.
+- ⚠️ **Android native builds + long Windows paths:** `yarn build-development` /
+  `expo run:android` / `gradlew assembleDebug` fail in long-named Orca worktrees
+  (e.g. `…\dev-nik-docs-structure-and-agents\`) with CMake `CMAKE_OBJECT_PATH_MAX`
+  (250 chars) / Ninja “manifest still dirty” errors in
+  `node_modules/expo-modules-core/android/.cxx/…`. **Build Android only from a
+  short-named worktree** (folder name ≲8 chars, e.g. `…\mern-stack\fix\` — verified
+  BUILD SUCCESSFUL + 179 MB debug APK there, 2026-12-11) or the shorter main
+  checkout path, with a *real* (non-junction) `Frontend/node_modules` under that
+  short path. Long-named worktrees remain fine for Backend/Docs/typecheck/Jest
+  work (no CMake). Node is pinned to 22.24.0 (`.nvmrc`) — see Commands cheat sheet.
 
 ## Commands cheat sheet
 
