@@ -19,7 +19,15 @@ import { Direction } from "../classes/Enums";
 /**
  * Component that is used for Home\Going out page
  */
-const BusStopSaved = ({ code, GoingOut }: { code: any; GoingOut: boolean }) => {
+const BusStopSaved = ({
+	code,
+	GoingOut,
+	refreshKey,
+}: {
+	code: any;
+	GoingOut: boolean;
+	refreshKey?: number;
+}) => {
 	const [busStop, setBusStop] = useState(null);
 	const [busStopData, setBusStopData] = useState(null);
 	const [isCollapsed, setIsCollapsed] = useState(true);
@@ -73,15 +81,25 @@ const BusStopSaved = ({ code, GoingOut }: { code: any; GoingOut: boolean }) => {
 		}
 	};
 
-	const getBusStopData = async () => {
+	const getBusStopData = async (signal?: AbortSignal) => {
 		GetBusStopByCode?.(code)
 			?.then((res: any) => {
+				if (signal?.aborted) {
+					return;
+				}
 				// console.log("GetBusStopByCode: " + JSON.stringify(res.busStop));
 				setBusStop(res?.busStop ?? res?.data?.busStop ?? res);
 			})
-			.catch((error: any) => console.error(error));
-		GetBusStop?.(code)
+			.catch((error: any) => {
+				if (!signal?.aborted) {
+					console.error(error);
+				}
+			});
+		GetBusStop?.(code, signal)
 			?.then((res: any) => {
+				if (signal?.aborted) {
+					return;
+				}
 				// console.log("GetBusStop: " + JSON.stringify(res.data));
 				const arrivalsData = res?.data ?? res;
 				setBusStopData(arrivalsData);
@@ -94,32 +112,50 @@ const BusStopSaved = ({ code, GoingOut }: { code: any; GoingOut: boolean }) => {
 						code
 				);
 			})
-			.catch((error: any) => console.error(error));
+			.catch((error: any) => {
+				if (!signal?.aborted) {
+					console.error(error);
+				}
+			});
 		GetBusStopDetails?.(
 			GoingOut
 				? Direction.GoingOut.toString()
 				: Direction.GoingHome.toString(),
-			code
+			code,
+			signal
 		)
 			?.then((res: any) => {
+				if (signal?.aborted) {
+					return;
+				}
 				console.warn(res.data);
 				setBusDetailsData(res.data);
 			})
-			.catch((error: any) =>
-				console.error("Error from GetBusStopDetails", error)
-			);
+			.catch((error: any) => {
+				if (!signal?.aborted) {
+					console.error("Error from GetBusStopDetails", error);
+				}
+			});
 	};
 
 	useEffect(() => {
 		console.log("Getting data for " + code);
-		(async () => await getBusStopData())();
-	}, [code]);
+		const controller = new AbortController();
+		(async () => await getBusStopData(controller.signal))();
+		return () => controller.abort();
+	}, [code, refreshKey]);
 
 	useEffect(() => {
+		let controller: AbortController | null = null;
 		const interval = setInterval(() => {
-			getBusStopData();
+			controller?.abort();
+			controller = new AbortController();
+			void getBusStopData(controller.signal);
 		}, 30000);
-		return () => clearInterval(interval);
+		return () => {
+			clearInterval(interval);
+			controller?.abort();
+		};
 	}, [code, GoingOut]);
 
 	return (
