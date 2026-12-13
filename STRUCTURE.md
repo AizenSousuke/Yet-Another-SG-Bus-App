@@ -164,7 +164,13 @@ Shared shapes `StandardAPIResponse`/`StandardAPIError` and `Util.delay` exist bu
   service running `init-mongo.sh` (`rs.initiate` with member `127.0.0.1:27017`, then wait for PRIMARY).
   The init service exists because the 8.0 image's entrypoint starts its initdb temp server **without**
   replication, so `/docker-entrypoint-initdb.d` scripts cannot `rs.initiate` (verified against 8.0.40
-  logs, 2026-12-10). No auth (dev-only, loopback-bound).
+  logs, 2026-12-10). No auth (dev-only, loopback-bound). A one-off `mongo-seed` service (`Dockerfile.seed`,
+  Node 22 + `prisma generate` baked in, `config/`+`.env` dockerignored) runs `prisma/seed.ts` on every
+  `compose up` once Mongo is healthy + init completed, using `directConnection=true` (the RS member
+  advertises `127.0.0.1:27017` for the host backend, unreachable in-network); its db name must match
+  `DATABASE_URL` in `Backend/.env` and the LTA key interpolates from there. Startup order: `compose up`
+  (wait for `mongo-seed` exit 0) → backend → frontend. Skip seeding with
+  `docker compose up -d mongodb mongo-init`.
 
 ### 3.4 Backend tests (Jest + ts-jest) — several stale/broken *(reasoned from source, not run)*
 - Global setup (`tests/prisma-environment-setup.ts`): in-memory 2-node replica set, rewrites `DATABASE_URL`,
