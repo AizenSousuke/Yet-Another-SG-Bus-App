@@ -11,7 +11,7 @@ type CacheEntry = {
 	expiresAt: number;
 };
 
-type ErrorWithStatus = Error & { status: number };
+type ErrorWithStatus = Error & { status: number; code?: string };
 
 const cache = new Map<string, CacheEntry>();
 const inFlight = new Map<string, Promise<any>>();
@@ -22,17 +22,46 @@ function getBaseUrl(): string {
 }
 
 function getAccountKey(): string | undefined {
-	const fromEnv = process.env.LTA_API_KEY ?? process.env.LTADataMallAPI;
-	if (fromEnv !== undefined && fromEnv !== null) {
-		return fromEnv;
+	const candidates = [process.env.LTA_API_KEY, process.env.LTADataMallAPI];
+	for (const candidate of candidates) {
+		if (typeof candidate === "string" && candidate.trim()) {
+			return candidate;
+		}
 	}
 	try {
 		// Lazy require: the `config` package throws at import time when
 		// Backend/config is absent; the key is only needed per-request.
 		const config = require("config");
-		return config.get("LTADataMallAPI") as string | undefined;
+		const fromConfig = config.get("LTADataMallAPI") as string | undefined;
+		return typeof fromConfig === "string" && fromConfig.trim()
+			? fromConfig
+			: undefined;
 	} catch (error) {
 		return undefined;
+	}
+}
+
+function toMisconfiguredError(): ErrorWithStatus {
+	// Names the config fields only — never the key value.
+	const err = new Error(
+		"LTA API key is not configured (set LTA_API_KEY or LTADataMallAPI)"
+	) as ErrorWithStatus;
+	err.status = 500;
+	err.code = "server_misconfigured";
+	return err;
+}
+
+export function isLtaMisconfiguredError(error: unknown): boolean {
+	return (
+		typeof error === "object" &&
+		error !== null &&
+		(error as { code?: unknown }).code === "server_misconfigured"
+	);
+}
+
+function assertAccountKeyConfigured(): void {
+	if (!getAccountKey()) {
+		throw toMisconfiguredError();
 	}
 }
 
@@ -66,6 +95,7 @@ async function requestBusArrivals(
 	busStopCode: string,
 	serviceNo?: string
 ): Promise<any> {
+	assertAccountKeyConfigured();
 	const params: { [key: string]: string } = { BusStopCode: busStopCode };
 	if (serviceNo) {
 		params.ServiceNo = serviceNo;
@@ -88,6 +118,7 @@ async function requestBusArrivals(
 			const status = upstreamStatus(error);
 			const retryable = status === undefined || status >= 500;
 			if (attempt < 2 && retryable) {
+				await Util.delay(50 + Math.random() * 100);
 				continue;
 			}
 			throw toUpstreamError(error);
@@ -117,6 +148,9 @@ export async function getBusArrivals(
 			cache.set(key, { data: data, expiresAt: Date.now() + CACHE_TTL_MS });
 			return data;
 		} catch (error) {
+			if (isLtaMisconfiguredError(error)) {
+				throw error;
+			}
 			const stale = cache.get(key);
 			if (stale) {
 				return stale.data;
@@ -132,6 +166,7 @@ export async function getBusArrivals(
 }
 
 async function fetchAllPages(path: string): Promise<any[]> {
+	assertAccountKeyConfigured();
 	const results: any[] = [];
 	let skip = 0;
 
@@ -175,4 +210,8 @@ export async function fetchAllBusServices(): Promise<any[]> {
 
 export async function fetchAllBusRoutes(): Promise<any[]> {
 	return fetchAllPages("/BusRoutes");
+}
+
+export async function fetchAllPlannedBusRoutes(): Promise<any[]> {
+	return fetchAllPages("/PlannedBusRoutes");
 }

@@ -140,7 +140,7 @@ Shared shapes `StandardAPIResponse`/`StandardAPIError` and `Util.delay` exist bu
   `routes/api/admin.ts` and BusRoutes via `routes/api/busroutes.ts` (LTA pagination: `$skip` 500 ×2 parallel,
   100ms delay; helpers now **throw** on fetch errors instead of returning an empty page). **All fetching,
   deduping (by business key), coordinate coercion/validation and orphan-route filtering happen before any
-  write**; an empty dataset aborts before touching the DB. The `2dsphere` index is created on collection
+  write**; an empty dataset aborts before touching the DB. **PlannedBusRoutes decision (2026-12-13):** the seed fetches `fetchAllPlannedBusRoutes()` and logs total vs `EffectiveDate <= today` vs future counts only — deliberately no new Prisma model/table and no insertion into live `BusRoute` (a schema migration is a separate decision); any future surfacing must gate on `EffectiveDate <= today`, keeping future-dated rows hidden. The `2dsphere` index is created on collection
   **`BusStop`** (exact case — was `busStop`, a silent no-op bug) via `$runCommandRaw`, outside any
   transaction. Writes are per-collection `deleteMany` + chunked `createMany` (1,000 rows/chunk, each chunk
   its own short transaction) — **no outer interactive transaction** (MongoDB aborts >60s/~1,000-doc

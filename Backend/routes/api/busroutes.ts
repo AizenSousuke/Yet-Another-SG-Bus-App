@@ -11,8 +11,6 @@ router.get("/:serviceNo/:busStopCode", async (req: any, res) => {
 				.json({ msg: "No serviceNo nor busStopCode param provided" });
 		}
 
-		console.log("Bus Stop Code: " + req.params.busStopCode);
-
 		const routes = await prisma.busRoute.findMany({
 			where: {
 				serviceNo: req.params.serviceNo,
