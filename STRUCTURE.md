@@ -187,6 +187,14 @@ as direct `config.X` properties, the rest via `config.get(...)`. Env-only: `DATA
 `NODE_ENV`. Env var casing is inconsistent (`mongoURI`, `jwtSecret`, `LTADataMallAPI` camelCase).
 Without `Backend/config/` the `config` package fails at import.
 
+> **Boot/env note (2026-12-13, G10/G5):** `Backend/util/env.ts` now zod-validates env at import (fail-fast
+> outside test, field names only; `process.env` → legacy `config` fallback) and `server.ts` reads PORT,
+> session secret (`SESSION_SECRET` only, distinct from `JWT_SECRET`), CORS origins, Facebook config and
+> `TOKEN_EXPIRY_DAYS` from it. `db.ts` `connectDB` is a no-op (Prisma connects lazily; no Mongoose boot gate,
+> no URI logging). 404/error handlers return the additive `{msg, error:{code,message}, requestId}` envelope.
+> Sessions default to in-memory `MemoryStore` (single-instance dev only); `SESSION_STORE=mongo` + `DATABASE_URL`
+> wires `connect-mongo` (lazy, falls back to memory). §3.1/§3.3/§3.5 above predate this for those points.
+
 ---
 
 ## 4. Frontend deep dive
