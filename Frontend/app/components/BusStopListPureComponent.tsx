@@ -8,11 +8,17 @@ import AuthConsumer from "../context/AuthContext";
 import BusStop from "./BusStop";
 import SettingsConsumer from "../context/SettingsContext";
 
+// Type-only casts: the installed react-native / react-native-elements types
+// disagree on the TV props (`hasTVPreferredFocus`, `tvParallaxProperties`)
+// this file passes (as undefined) to ListItem/Icon. Same components at runtime.
+const ListItemAny = ListItem as any;
+const IconAny = Icon as any;
+
 interface Props {
 	name: string;
 	address: string;
 	code: string;
-	CollapseEvent: (code: string) => any;
+	CollapseEvent?: (code: string) => any;
 }
 
 interface State {
@@ -66,7 +72,7 @@ export default class BusStopListPureComponent extends PureComponent<
 
 		return (
 				<>
-					<ListItem
+					<ListItemAny
 						topDivider
 						bottomDivider
 						onPress={() => {
@@ -96,7 +102,7 @@ export default class BusStopListPureComponent extends PureComponent<
 						hasTVPreferredFocus={undefined}
 						tvParallaxProperties={undefined}
 					>
-						<Icon
+						<IconAny
 							name={
 								this.state.arrow
 									? "keyboard-arrow-down"
@@ -127,7 +133,7 @@ export default class BusStopListPureComponent extends PureComponent<
 								android_ripple={{ borderless: true }}
 							>
 								<View>
-									<Icon
+									<IconAny
 										name="more-vert"
 										tvParallaxProperties={undefined}
 									/>
@@ -147,7 +153,7 @@ export default class BusStopListPureComponent extends PureComponent<
 													{(auth) => {
 														return (
 															<View>
-																<ListItem
+																<ListItemAny
 																	hasTVPreferredFocus={
 																		undefined
 																	}
@@ -158,8 +164,8 @@ export default class BusStopListPureComponent extends PureComponent<
 																	<ListItem.Title>
 																		Add to:
 																	</ListItem.Title>
-																</ListItem>
-																<ListItem
+																</ListItemAny>
+																<ListItemAny
 																	onPress={() => {
 																		this.setState(
 																			(state) => ({
@@ -209,8 +215,8 @@ export default class BusStopListPureComponent extends PureComponent<
 																	<ListItem.Subtitle>
 																		Going Out
 																	</ListItem.Subtitle>
-																</ListItem>
-																<ListItem
+																</ListItemAny>
+																<ListItemAny
 																	onPress={() => {
 																		this.setState(
 																			(state) => ({
@@ -261,7 +267,7 @@ export default class BusStopListPureComponent extends PureComponent<
 																	<ListItem.Subtitle>
 																		Going Home
 																	</ListItem.Subtitle>
-																</ListItem>
+																</ListItemAny>
 															</View>
 														);
 													}}
@@ -280,14 +286,14 @@ export default class BusStopListPureComponent extends PureComponent<
 								android_ripple={{ borderless: true }}
 							>
 								<View>
-									<Icon
+									<IconAny
 										name="refresh"
 										tvParallaxProperties={undefined}
 									/>
 								</View>
 							</Pressable>
 						)}
-					</ListItem>
+					</ListItemAny>
 					<Collapsible collapsed={this.state.isCollapsed}>
 						{this.state.busStopData != null ? (
 							<BusStop busStopData={this.state.busStopData} />

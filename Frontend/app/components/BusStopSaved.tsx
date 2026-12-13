@@ -27,6 +27,8 @@ const BusStopSaved = ({
 	code: any;
 	GoingOut: boolean;
 	refreshKey?: number;
+	// Passed by GoingOut/GoingHome screens (currently unused here).
+	settingsUpdaterFunc?: () => void;
 }) => {
 	const [busStop, setBusStop] = useState(null);
 	const [busStopData, setBusStopData] = useState(null);

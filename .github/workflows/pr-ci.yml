@@ -1,17 +1,23 @@
-# PR CI baseline (G13-lite).
-#
-# Gated (a failure blocks the PR):
+# PR CI (G13). Gated (a failure blocks the PR):
 #   - Frozen-lockfile installs for Backend and Frontend.
-#   - The Backend ltaClient unit test, but ONLY if such a test file exists
-#     (none exists at the G13-lite base; see the guarded step below).
+#   - `tsc --noEmit` typecheck in both packages (yarn typecheck).
+#   - Backend `prisma validate`.
+#   - Backend supertest contract suite (tests/contract) — DB-free (mocked
+#     Prisma) but run under the real jest config, globalSetup included.
+#     G11 pagination assertions inside it are it.skip until G11 merges.
+#   - Full Backend jest suite (`yarn test` = jest --ci --detectOpenHandles).
+#   - G12 API-drift check, only once Backend/scripts/check-api-drift.mjs
+#     lands (guarded; G12 is a parallel Sprint 1 worker).
 # Advisory (continue-on-error, reported but not blocking):
-#   - `tsc --noEmit` typecheck in both packages, until stale test-file type
-#     errors are fixed (see CLEANUP_TASK G13).
+#   - Full Frontend jest suite. Known blockers (pre-existing, verified
+#     locally 2026-12-13): the app/__Tests__ snapshot suites time out on
+#     @testing-library/react-native import (>30s hook timeout in the
+#     junctioned-node_modules dev environment) and their snapshots predate
+#     current component markup. The redux slice suites pass. Revisit
+#     gating once snapshots are regenerated in a runnable environment.
 # Not run here:
-#   - Backend/scripts/smoke.js — needs a running server plus database.
-#   - The full Backend/Frontend Jest suites — still stale/blocking on their
-#     own (Backend jest.config.js has a DB globalSetup); the full rewrite is a
-#     separate G13 task. This workflow is the minimal honest baseline.
+#   - Backend/scripts/smoke.js and Detox E2E — need a live server/DB or a
+#     self-hosted Android runner (see main.yml).
 name: pr-ci
 
 on:
@@ -37,36 +43,46 @@ jobs:
               working-directory: Backend
               run: yarn install --frozen-lockfile
 
-            # TODO: remove continue-on-error once stale test-file type errors (see CLEANUP_TASK G13) are fixed
-            - name: Backend typecheck (advisory)
-              continue-on-error: true
+            - name: Backend typecheck
               working-directory: Backend
               run: yarn typecheck
 
-            # Smoke script (Backend/scripts/smoke.js) is deliberately NOT run:
-            # it needs a running server + DB. Instead, run a Backend Jest
-            # ltaClient unit test only if such a test file exists — verified
-            # absent at the G13-lite base, so this step currently skips. It
-            # becomes gating automatically once an L1 ltaClient test lands;
-            # note the Backend jest globalSetup (DB) may then need the
-            # separate G13 config fix for a pure unit test to run DB-free.
-            - name: Backend ltaClient unit test (only if present)
+            - name: Prisma validate
               working-directory: Backend
+              env:
+                  # Dummy URL only so the datasource env var resolves;
+                  # validate performs no connection.
+                  DATABASE_URL: "mongodb://127.0.0.1:27017/yasgba-ci"
+              run: npx prisma validate --schema=./prisma
+
+            - name: Backend contract tests
+              working-directory: Backend
+              run: npx jest tests/contract --ci
+
+            - name: Backend tests (full suite)
+              working-directory: Backend
+              run: yarn test
+
+            # G12 drift check: becomes gating automatically once the
+            # script lands with G12; guarded until then.
+            - name: API drift check (G12, only if present)
               run: |
-                  TEST_FILE="$(find . -path ./node_modules -prune -o -type f \( -iname '*ltaclient*.test.ts' -o -iname '*ltaclient*.test.js' \) -print | head -n 1)"
-                  if [ -z "$TEST_FILE" ]; then
-                    echo "No ltaClient unit test found — skipping (smoke.js needs a live server + DB and is not run in CI)."
-                    exit 0
+                  if [ -f Backend/scripts/check-api-drift.mjs ]; then
+                    node Backend/scripts/check-api-drift.mjs
+                  else
+                    echo "Backend/scripts/check-api-drift.mjs not present (G12 pending) — skipping drift check."
                   fi
-                  echo "Running ltaClient unit test: $TEST_FILE"
-                  npx jest --ci --detectOpenHandles --runTestsByPath "$TEST_FILE"
 
             - name: Frontend install (frozen lockfile)
               working-directory: Frontend
               run: yarn install --frozen-lockfile
 
-            # TODO: remove continue-on-error once stale test-file type errors (see CLEANUP_TASK G13) are fixed
-            - name: Frontend typecheck (advisory)
-              continue-on-error: true
+            - name: Frontend typecheck
               working-directory: Frontend
               run: yarn typecheck
+
+            # Advisory only — see header comment for the blockers.
+            - name: Frontend tests (advisory)
+              continue-on-error: true
+              working-directory: Frontend
+              run: yarn test

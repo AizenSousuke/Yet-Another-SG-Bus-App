@@ -1,14 +1,25 @@
+# Push CI: Detox E2E only.
+#
+# Why this differs from pr-ci.yml (intentional): the gating checks
+# (frozen installs, tsc --noEmit, prisma validate, Backend contract + full
+# jest suites, G12 drift) run on every pull request in pr-ci.yml, so code
+# reaching `development` via merge has already passed them. This workflow
+# covers what PR CI cannot: Detox needs a self-hosted runner with an
+# Android emulator, which GitHub-hosted PR runners do not provide. It runs
+# on push to `development` (post-merge smoke) and to the deploy branch that
+# historically triggered it.
 name: detox-e2e-test
 on:
     push:
         branches:
+            - development
             - dev-nik/feature/deploy-to-android
 jobs:
     run-detox-e2e-test:
         runs-on: self-hosted
         steps:
             - name: Checkout
-              uses: actions/checkout@v3
+              uses: actions/checkout@v4
             - name: Setup Node
               uses: actions/setup-node@v4
               with:
@@ -16,7 +27,7 @@ jobs:
             - name: Setup Dependencies
               run: |
                   cd Frontend
-                  yarn install
+                  yarn install --frozen-lockfile
                   pwd
                   npx detox build -c android.emu.release
                   npx detox test -c android.emu.release

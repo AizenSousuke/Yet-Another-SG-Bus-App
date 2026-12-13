@@ -14,6 +14,11 @@ module.exports = {
 		"!**/babel.config.js",
 		"!**/jest.setup.js",
 	],
+	// Detox specs run under e2e/jest.config.js, never the unit suite.
+	testPathIgnorePatterns: ["/node_modules/", "/e2e/"],
+	// First-import/transform of jest-expo + RNTL can exceed the 5s default
+	// on slow CI runners; allow headroom instead of false hook timeouts.
+	testTimeout: 30000,
 	testEnvironment: "node",
 	testEnvironmentOptions: {},
 	setupFilesAfterEnv: [

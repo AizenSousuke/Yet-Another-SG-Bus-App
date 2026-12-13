@@ -1,183 +1,161 @@
-import request from "supertest";
-import express from "express";
-import mongoose from 'mongoose';
-import { MongoMemoryServer } from "mongodb-memory-server";
-import busStopRouter from "./busstops"
-import BusStop from "../../models/DataMall/BusStop";
-// Note: Remember to use {} in test.json in config folder
+// Bus stops router tests (Prisma era).
+//
+// The previous version seeded rows through the commented-out Mongoose
+// `models/DataMall/BusStop` model over a real in-memory Mongoose connection,
+// and its `/:code` cases assumed a database read (the route now proxies the
+// LTA arrivals API). This suite mounts the real router with
+// `classes/PrismaSingleton` and `util/ltaClient` mocked; expectations that
+// changed with the Prisma routes (missing code is now 400, not 422) follow
+// the current handlers.
 
-// Initialize express app
+jest.mock("../../classes/PrismaSingleton", () => {
+	const makeModel = () => ({
+		findMany: jest.fn(),
+		findFirst: jest.fn(),
+		findUnique: jest.fn(),
+		findUniqueOrThrow: jest.fn(),
+		findFirstOrThrow: jest.fn(),
+		create: jest.fn(),
+		update: jest.fn(),
+		delete: jest.fn(),
+		deleteMany: jest.fn(),
+		count: jest.fn(),
+		upsert: jest.fn(),
+		findRaw: jest.fn(),
+		aggregateRaw: jest.fn(),
+	});
+
+	const mockPrisma: any = {
+		user: makeModel(),
+		authToken: makeModel(),
+		busStop: makeModel(),
+		busService: makeModel(),
+		busRoute: makeModel(),
+		setting: makeModel(),
+		settingSchema: makeModel(),
+		busStopSetting: makeModel(),
+		busStopService: makeModel(),
+		$disconnect: jest.fn(async () => {}),
+	};
+
+	return {
+		__esModule: true,
+		default: mockPrisma,
+		prisma: mockPrisma,
+		disconnectPrisma: jest.fn(async () => {}),
+	};
+});
+
+jest.mock("../../util/ltaClient", () => ({
+	getBusArrivals: jest.fn(),
+	isLtaMisconfiguredError: jest.fn(() => false),
+}));
+
+import express from "express";
+import request from "supertest";
+import prisma from "../../classes/PrismaSingleton";
+import { getBusArrivals } from "../../util/ltaClient";
+import busStopRouter from "./busstops";
+
+const mockPrisma = prisma as any;
+const mockGetBusArrivals = getBusArrivals as jest.Mock;
+
 const app = express();
 app.use(express.json());
 app.use("/api/busstops", busStopRouter);
 
-let mongoServer;
+const stop44229 = {
+	id: "stop-1",
+	busStopCode: "44229",
+	roadName: "Pending Rd",
+	description: "Pending Rd - Blk 201",
+	location: { type: "Point", coordinates: [103.7699767, 1.377725] },
+};
 
-beforeAll(async () => {
-	mongoServer = await MongoMemoryServer.create();
-	const uri = mongoServer.getUri();
-	await mongoose.connect(uri, {});
+const stop44230 = {
+	id: "stop-2",
+	busStopCode: "44230",
+	roadName: "Pending Rd",
+	description: "Pending Rd - Blk 202",
+	location: { type: "Point", coordinates: [103.77, 1.3779] },
+};
+
+beforeEach(() => {
+	jest.clearAllMocks();
+
+	mockPrisma.busStop.findFirst.mockImplementation(async (args: any) => {
+		if (args?.where?.busStopCode === "44229") return stop44229;
+		if (args?.where?.busStopCode === "44230") return stop44230;
+		return null;
+	});
+	mockPrisma.busStop.findRaw.mockResolvedValue([stop44229, stop44230]);
+	mockPrisma.busStop.aggregateRaw.mockResolvedValue([{ data: [stop44229, stop44230], totalCount: [{ count: 2 }] }]);
+	mockGetBusArrivals.mockResolvedValue({ Services: [{ ServiceNo: "972" }] });
 });
 
-afterAll(async () => {
-	await mongoose.disconnect();
-	await mongoServer.stop();
-});
+describe("/BusStops", () => {
+	it("GET /?code= should return the bus stop for a known code", async () => {
+		const res = await request(app).get("/api/busstops").query({ code: "44229" });
 
-describe("/BusStops Test", () => {
-
-	beforeEach(async () => {
-		await BusStop.insertMany([
-			{
-				BusStopCode: "44229",
-				RoadName: "Pending Rd",
-				Description: "Pending Rd - Blk 201",
-				Location: {
-					type: "Point",
-					coordinates: [103.7699767, 1.377725]
-				}
-			},
-			{
-				BusStopCode: "44230",
-				RoadName: "Pending Rd",
-				Description: "Pending Rd - Blk 202",
-				Location: {
-					type: "Point",
-					coordinates: [103.770000, 1.377900]
-				}
-			},
-		])
-	})
-
-	afterEach(async () => {
-		await BusStop.deleteMany();
-	})
-
-	it("should return a Bus Stop data with provided with a code query string", (done) => {
-		request(app).get("/api/BusStops")
-			.query({ code: 44229 })
-			.expect(200)
-			.end((err, res) => {
-				if (err) {
-					return done(err);
-				}
-				expect(res.body).toHaveProperty("busStop");
-				return done();
-			});
+		expect(res.status).toBe(200);
+		expect(res.body.busStop.busStopCode).toBe("44229");
 	});
 
-	it("should return 422 when there is no code query string provided", (done) => {
-		request(app).get("/api/BusStops")
-			.expect(422)
-			.end((err, res) => {
-				if (err) {
-					return done(err);
-				}
-				return done();
-			});
+	it("GET / should return 400 when no code query string is provided", async () => {
+		const res = await request(app).get("/api/busstops");
+
+		expect(res.status).toBe(400);
 	});
 
-	it("should return 404 when the bus stop doesn't exists", (done) => {
-		request(app).get("/api/BusStops")
-			.query({ code: 12345 })
-			.end((err, res) => {
-				if (err) {
-					return done(err);
-				}
-				expect(res.status).toBe(404);
-				done();
-			});
+	it("GET /?code= should return 404 when the bus stop does not exist", async () => {
+		const res = await request(app).get("/api/busstops").query({ code: "12345" });
+
+		expect(res.status).toBe(404);
 	});
 
-	it("should get the list of nearest bus stop based on lat and long provided", (done) => {
-		request(app).get("/api/BusStops/nearest")
-			.query({ latitude: 1.377725, longitude: 103.7699767 })
-			.end((err, res) => {
-				if (err) {
-					return done(err);
-				}
-				expect(res.body.busStopsNearby.length).toBeGreaterThan(0);
-				done();
-			});
+	it("GET /nearest should return nearby bus stops", async () => {
+		const res = await request(app)
+			.get("/api/busstops/nearest")
+			.query({ latitude: 1.377725, longitude: 103.7699767 });
+
+		expect(res.status).toBe(200);
+		expect(res.body.busStopsNearby.length).toBeGreaterThan(0);
 	});
 
-	it("should get an empty list of nearest bus stop based on lat and long provided outside Singapore", (done) => {
-		request(app).get("/api/BusStops/nearest")
-			.query({ latitude: 10.377725, longitude: 103.7699767 })
-			.end((err, res) => {
-				if (err) {
-					return done(err);
-				}
-				expect(res.body.busStopsNearby.length).toBe(0);
-				done();
-			});
+	it("GET /nearest should return 400 without latitude/longitude", async () => {
+		const res = await request(app).get("/api/busstops/nearest");
+
+		expect(res.status).toBe(400);
 	});
 
-	it("should search for the correct bus stops given the correct term", (done) => {
-		request(app).get("/api/BusStops/search")
-			.query({ term: "pending" })
-			.end((err, res) => {
-				if (err) {
-					return done(err);
-				}
-				console.log(res.body.details);
-				expect(res.body.details).not.toEqual([]);
-				done();
-			});
+	it("GET /search should return matching bus stops for a term", async () => {
+		const res = await request(app)
+			.get("/api/busstops/search")
+			.query({ term: "pending" });
+
+		expect(res.status).toBe(200);
+		expect(res.body.details).toEqual([stop44229, stop44230]);
 	});
 
-	it("should give a 422 error when no term is given to a search", (done) => {
-		request(app).get("/api/BusStops/search").end((err, res) => {
-			if (err) {
-				return done(err);
-			}
-			expect(res.status).toBe(422);
-			done();
-		});
+	it("GET /search should return 422 when no term is given", async () => {
+		const res = await request(app).get("/api/busstops/search");
+
+		expect(res.status).toBe(422);
 	});
 
-	it("should give an empty list when the bus stop is not found", (done) => {
-		request(app).get("/api/BusStops/search")
-			.query({ term: "not existing bus stops" })
-			.end((err, res) => {
-				if (err) {
-					return done(err);
-				}
-				expect(res.status).toBe(200);
-				expect(res.body.details.length).toBe(0);
-				done();
-			});
+	it("GET /:code should proxy LTA arrivals for the code", async () => {
+		const res = await request(app).get("/api/busstops/44229");
+
+		expect(res.status).toBe(200);
+		expect(res.body.data).toBeTruthy();
+		expect(mockGetBusArrivals).toHaveBeenCalledWith("44229");
 	});
 
-	it("should return a bus stop with the code provided", (done) => {
-		request(app).get("/api/BusStops/44229").end((err, res) => {
-			if (err) {
-				return done(err);
-			}
-			expect(res.status).toBe(200);
-			expect(res.body.data).toBeTruthy();
-			done();
-		});
-	});
+	it("GET /:code should return 502 when the upstream is unavailable", async () => {
+		mockGetBusArrivals.mockRejectedValueOnce(new Error("upstream down"));
 
-	it("should return no bus stop with the wrong code provided", (done) => {
-		request(app).get("/api/BusStops/12345").end((err, res) => {
-			if (err) {
-				return done(err);
-			}
-			expect(res.status).toBe(200);
-			expect(res.body.data).toBeTruthy();
-			done();
-		});
-	});
+		const res = await request(app).get("/api/busstops/44229");
 
-	it("should return a 422 with no code provided", (done) => {
-		request(app).get("/api/BusStops/").end((err, res) => {
-			if (err) {
-				return done(err);
-			}
-			expect(res.status).toBe(422);
-			done();
-		});
+		expect(res.status).toBe(502);
 	});
 });

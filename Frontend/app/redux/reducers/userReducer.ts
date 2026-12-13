@@ -12,7 +12,8 @@ const initialState: UserData = {
     token: null,
     refreshToken: null,
     tokenExpiryDate: null
-}
+// Type-only cast: legacy dead-code reducer state omits UserData.toPlainObject.
+} as unknown as UserData
 
 export const userReducer = (state = initialState, action: any) => {
     switch (action.type) {

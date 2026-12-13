@@ -5,7 +5,9 @@ import * as SecureStore from "expo-secure-store";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Direction } from "../classes/Enums";
 
-const api = process.env.BACKEND_API ?? Constants.expoConfig?.extra?.BACKEND_API;
+const api =
+	(process.env as Record<string, string | undefined>).BACKEND_API ??
+	Constants.expoConfig?.extra?.BACKEND_API;
 
 // G10-FE: surface a missing BACKEND_API in dev. Log the field name
 // only — never config values.
@@ -168,7 +170,11 @@ export const GetBusStopByCode = async (code: string) => {
 export const GetNearbyBusStop = async (
 	longitude: number,
 	latitude: number,
-	maxDistance = process.env.MAX_DISTANCE_IN_METRES ?? Constants.expoConfig?.extra?.MAX_DISTANCE_IN_METRES ?? 100
+	maxDistance =
+		(process.env as Record<string, string | undefined>)
+			.MAX_DISTANCE_IN_METRES ??
+		Constants.expoConfig?.extra?.MAX_DISTANCE_IN_METRES ??
+		100
 ) => {
 	if (!longitude || !latitude) {
 		throw new Error("Please provide a longitude and latitude in the JSON body");
