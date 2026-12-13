@@ -1,4 +1,3 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import React from "react";
 import { ToastAndroid, View } from "react-native";
 import { Header } from "react-native-elements";
@@ -9,7 +8,6 @@ import AuthConsumer from "../context/AuthContext";
 import { CheckTokenExpiry } from "../api/api";
 import LocationButton from "./LocationButton";
 import ColourScheme from "../settings/colourScheme.json";
-import Constants from "expo-constants";
 import { persistedStore, store } from "../redux/store";
 import { signIn } from "../redux/features/homePage/homePageSlice";
 import { useSelector } from "react-redux";
@@ -29,15 +27,15 @@ export const Home = ({ navigation }: { navigation: any }) => {
 								icon: "logout",
 								color: "white",
 								onPress: async () => {
-									await auth.updateToken();
-
-									await LogOut().then(async (res) => {
-										// store.dispatch(loggedIn(false));
+									try {
+										await LogOut();
+									} catch (error) {
+										console.error(error);
+									} finally {
+										await auth.updateToken();
 										store.dispatch(resetStore());
 										await persistedStore.purge();
-										console.log("Successfully purged persistedStore");
-										console.log("Logged out");
-									});
+									}
 								},
 							}}
 							centerComponent={{
@@ -59,28 +57,22 @@ export const Home = ({ navigation }: { navigation: any }) => {
 								// icon: auth.token ? "person" : "login",
 								color: "white",
 								onPress: async () => {
-									// let result = await AsyncStorage.getItem(
-									// 	process.env.TOKEN ??
-									// 		Constants?.expoConfig?.extra?.TOKEN
-									// );
-
-									// Get token from the store 
+									// Get token from the store
 									let result = store.getState().home.token;
 
-									console.log(
-										"Token Result: " + JSON.stringify(result)
-									);
-
-									// Check if the token has expired on the server end
+									// Check if the token has expired on the server end.
+									// Fail-closed: a missing token or any error
+									// checking it counts as expired (as in App).
 									const tokenExpiry = await CheckTokenExpiry(
 										result
-									).catch((error) => {
+									).catch((error: any) => {
 										ToastAndroid.show(
-											"Error: " + error,
+											"Error: " +
+												(error?.message ?? String(error)),
 											ToastAndroid.SHORT
 										);
 
-										return null;
+										return { expired: true };
 									});
 
 									if (
@@ -88,7 +80,6 @@ export const Home = ({ navigation }: { navigation: any }) => {
 										tokenExpiry?.expired == true
 									) {
 										// Sign in and Get new token
-										console.log("Signing in and getting new token");
 										store.dispatch(signIn());
 									} else {
 										ToastAndroid.show(

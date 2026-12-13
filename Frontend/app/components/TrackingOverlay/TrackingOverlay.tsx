@@ -5,39 +5,67 @@ import AppStyles from "../../../assets/css/AppStyles";
 import TrackingBusDetails from "../TrackingBusDetails";
 import ColourScheme from "../../settings/colourScheme.json";
 import { ScrollView } from "react-native-gesture-handler";
+import { TrackBusAtBusStop, UntrackBusAtBusStop } from "../../api/api";
 
 interface ITrackingOverlay {
 	trackingVisible: boolean;
 	setTrackingVisible: Function;
 	busDetailsData: ITrackingBusDetailsData[];
+	direction?: string;
+	code?: string;
+	onTrackingChanged?: () => void;
 }
 
 export interface ITrackingBusDetailsData {
 	busStopCode: string;
 	busService: string;
-	isTracked: boolean;
+	// Backend reports `tracked`; older callers used `isTracked`.
+	tracked?: boolean;
+	isTracked?: boolean;
 	setTrackingForBus: (
 		busStopCode: string,
 		busService: string,
 		tracked: boolean
-	) => void;
+	) => void | Promise<void>;
 }
-
-const setTrackingForBus = (
-	busStopCode: string,
-	busService: string,
-	tracked: boolean
-) => {
-	// TODO: Update the tracked bus state
-	// Call api straight and it should update the app state when settings is refreshed
-	console.log(busStopCode, busService, tracked);
-};
 
 const TrackingOverlay = ({
 	trackingVisible,
 	setTrackingVisible,
 	busDetailsData,
+	direction,
+	code,
+	onTrackingChanged,
 }: ITrackingOverlay) => {
+	// Thread the per-item bus stop (and its service) through the
+	// callback so the correct stop is tracked/untracked per row.
+	const setTrackingForBus = async (
+		item: ITrackingBusDetailsData,
+		tracked: boolean
+	) => {
+		try {
+			const payloadDirection = direction ?? "GoingOut";
+			const payloadCode = code ?? item.busStopCode;
+			if (tracked) {
+				await TrackBusAtBusStop(
+					payloadDirection,
+					payloadCode,
+					item.busService
+				);
+			} else {
+				await UntrackBusAtBusStop(
+					payloadDirection,
+					payloadCode,
+					item.busService
+				);
+			}
+			onTrackingChanged?.();
+		} catch (error) {
+			// UI stays prop-driven; the caller refreshes via
+			// onTrackingChanged on success.
+			console.error(error);
+		}
+	};
 	useEffect(() => {
 		// console.log(`TrackingOverlay mounted`);
 	}, []);
@@ -71,6 +99,10 @@ const TrackingOverlay = ({
 											data: ITrackingBusDetailsData,
 											index
 										) => {
+											const isTracked =
+												data.tracked ??
+												data.isTracked ??
+												true;
 											return (
 												<TrackingBusDetails
 													key={index}
@@ -78,15 +110,18 @@ const TrackingOverlay = ({
 														data.busStopCode
 													}
 													busService={data.busService}
-													isTracked={data.isTracked}
+													isTracked={isTracked}
 													setTrackingForBus={(
 														busStopCode: string,
 														busService: string,
 														tracked: boolean
 													) =>
 														setTrackingForBus(
-															busStopCode,
-															busService,
+															{
+																...data,
+																busStopCode,
+																busService,
+															},
 															tracked
 														)
 													}

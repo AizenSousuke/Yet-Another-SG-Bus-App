@@ -1,8 +1,79 @@
-import React, { useState, useEffect } from "react";
+import React, { useEffect } from "react";
 import { Header, Image, Text } from "react-native-elements";
 import MapView, { PROVIDER_GOOGLE, Marker } from "react-native-maps";
 import { SafeAreaView } from "react-native-safe-area-context";
 import ColourScheme from "../settings/colourScheme.json";
+
+const isValidCoordinate = (latitude: number, longitude: number) => {
+	return (
+		Number.isFinite(latitude) &&
+		Number.isFinite(longitude) &&
+		!(latitude === 0 && longitude === 0)
+	);
+};
+
+const parseCoordinatePair = (
+	longitudeValue: any,
+	latitudeValue: any
+): { latitude: number; longitude: number } | undefined => {
+	const longitude = parseFloat(longitudeValue);
+	const latitude = parseFloat(latitudeValue);
+	if (isValidCoordinate(latitude, longitude)) {
+		return { latitude, longitude };
+	}
+	return undefined;
+};
+
+const getStopCoordinates = (
+	busStopLocation: any
+): { latitude: number; longitude: number } | undefined => {
+	if (!busStopLocation) {
+		return undefined;
+	}
+	const candidates = [
+		busStopLocation?.Location,
+		busStopLocation?.location,
+		busStopLocation,
+	];
+	for (const candidate of candidates) {
+		if (!candidate) {
+			continue;
+		}
+		// Legacy flat array [lon, lat]
+		if (Array.isArray(candidate)) {
+			const parsed = parseCoordinatePair(candidate[0], candidate[1]);
+			if (parsed) {
+				return parsed;
+			}
+			continue;
+		}
+		if (typeof candidate === "object") {
+			// GeoJSON { coordinates: [lon, lat] }
+			if (Array.isArray(candidate.coordinates)) {
+				const parsed = parseCoordinatePair(
+					candidate.coordinates[0],
+					candidate.coordinates[1]
+				);
+				if (parsed) {
+					return parsed;
+				}
+				continue;
+			}
+			// { latitude, longitude } / { lat, lon } shapes
+			const latValue =
+				candidate.latitude ?? candidate.lat ?? candidate.Latitude;
+			const lonValue =
+				candidate.longitude ?? candidate.lon ?? candidate.lng ?? candidate.Longitude;
+			if (latValue !== undefined || lonValue !== undefined) {
+				const parsed = parseCoordinatePair(lonValue, latValue);
+				if (parsed) {
+					return parsed;
+				}
+			}
+		}
+	}
+	return undefined;
+};
 
 /**
  * Map view of the bus
@@ -16,25 +87,33 @@ const BusLocation = ({
 	nextBus: any;
 	busStopLocation: any;
 }) => {
-	const [busRegion, setBusRegion] = useState({
-		latitude: nextBus !== null ? parseFloat(nextBus.Latitude) : 1,
-		longitude: nextBus !== null ? parseFloat(nextBus.Longitude) : 100,
+	const busLatitude = parseFloat(
+		nextBus?.Latitude ?? nextBus?.latitude ?? ""
+	);
+	const busLongitude = parseFloat(
+		nextBus?.Longitude ?? nextBus?.longitude ?? ""
+	);
+	const isValidBusCoords = isValidCoordinate(busLatitude, busLongitude);
+	const stopCoordinates = getStopCoordinates(busStopLocation);
+	const isValidStopCoords = !!stopCoordinates;
+
+	const busRegion = {
+		latitude: Number.isFinite(busLatitude) ? busLatitude : 1,
+		longitude: Number.isFinite(busLongitude) ? busLongitude : 100,
 		latitudeDelta: 0.01,
 		longitudeDelta: 0.01,
-	});
+	};
 
-	const map = React.createRef<MapView>();
+	const map = React.useRef<MapView>(null);
 
 	useEffect(() => {
-		(async () => {})();
-		setTimeout(() => {
+		const timeout = setTimeout(() => {
 			// Animate to bus stop location if possible
-			if (busStopLocation && map) {
-				// console.log(JSON.stringify(busStopLocation));
-				map?.current?.animateToRegion(
+			if (stopCoordinates && map.current) {
+				map.current?.animateToRegion?.(
 					{
-						latitude: busStopLocation.Location[1],
-						longitude: busStopLocation.Location[0],
+						latitude: stopCoordinates.latitude,
+						longitude: stopCoordinates.longitude,
 						latitudeDelta: 0.01,
 						longitudeDelta: 0.01,
 					},
@@ -42,7 +121,8 @@ const BusLocation = ({
 				);
 			}
 		}, 2000);
-	}, []);
+		return () => clearTimeout(timeout);
+	}, [stopCoordinates?.latitude, stopCoordinates?.longitude]);
 
 	return (
 		<SafeAreaView>
@@ -60,7 +140,7 @@ const BusLocation = ({
 					</Text>
 				}
 			></Header>
-			{busRegion.latitude == 0 && busRegion.longitude == 0 ? (
+			{!isValidBusCoords ? (
 				<Text style={{ alignSelf: "center" }}>
 					No data found from LTA's API. Complain to them ok?
 				</Text>
@@ -82,27 +162,16 @@ const BusLocation = ({
 							width={30}
 						/>
 					</Marker>
-					<Marker
-						coordinate={{
-							latitude: busStopLocation
-								? busStopLocation.Location?.length > 0
-									? busStopLocation.Location[1] ?? 0
-									: 0
-								: 0,
-							longitude: busStopLocation
-								? busStopLocation.Location?.length > 0
-									? busStopLocation.Location[0] ?? 0
-									: 0
-								: 0,
-						}}
-					>
-						<Image
-							source={require("../../assets/person.png")}
-							style={{ height: 30, width: 30, tintColor: "red" }}
-							height={30}
-							width={30}
-						/>
-					</Marker>
+					{isValidStopCoords && stopCoordinates ? (
+						<Marker coordinate={stopCoordinates}>
+							<Image
+								source={require("../../assets/person.png")}
+								style={{ height: 30, width: 30, tintColor: "red" }}
+								height={30}
+								width={30}
+							/>
+						</Marker>
+					) : null}
 				</MapView>
 			)}
 		</SafeAreaView>

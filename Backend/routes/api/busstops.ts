@@ -1,30 +1,18 @@
 import express from "express";
 const router = express.Router();
 import { check, validationResult } from "express-validator";
-import axios from "axios";
 import config from "config";
 import PrismaSingleton from "../../classes/PrismaSingleton";
 import prisma from "../../classes/PrismaSingleton";
+import authMiddleware from "../../middleware/auth";
+import { getBusArrivals } from "../../util/ltaClient";
 // const prisma = PrismaSingleton.getPrisma();
-
-const header = {
-	Accept: "application/json",
-	AccountKey: process.env.LTADataMallAPI ?? config.get("LTADataMallAPI"),
-};
-
-const getBusStopDetails = async (stop) => {
-	const res = await axios.get(
-		"http://datamall2.mytransport.sg/ltaodataservice/BusArrivalv2",
-		{ headers: header, params: { BusStopCode: stop } }
-	);
-	return res.data;
-};
 
 router.get("/", async (req, res) => {
 	try {
-		let code = req.query.code.toString();
-		if (!code) {
-			return res.status(422).json({ msg: "Please add a query for code" });
+		const code = req.query.code;
+		if (typeof code !== "string" || !code) {
+			return res.status(400).json({ msg: "Please add a query for code" });
 		}
 
 		let busStop;
@@ -37,63 +25,95 @@ router.get("/", async (req, res) => {
 
 		return res.status(200).json({ busStop: busStop });
 	} catch (error) {
-		console.error(error.message);
-		return res.status(500).send("Server error");
+		return res.status(500).json({ msg: "Server Error" });
 	}
 });
 
 router.get("/search", async (req, res) => {
 	try {
-		if (!req.query.term) {
+		const termParam = req.query.term;
+		if (typeof termParam !== "string" || !termParam) {
 			return res
 				.status(422)
 				.json({ msg: "Must include a term parameter" });
 		}
 
-		let term = req.query.term.toString();
-		if (!term) {
-			return res
-				.status(422)
-				.json({ msg: "Must include a term parameter" });
+		const term = termParam;
+		if (term.length > 50) {
+			return res.status(400).json({ msg: "Search term is too long" });
 		}
+
+		const escapedTerm = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 		const busStops = await prisma.busStop.findRaw({
 			filter: {
 				$or: [
-					{ description: { $regex: term, $options: "i" } },
-					{ roadName: { $regex: term, $options: "i" } },
-					{ busStopCode: { $regex: term, $options: "i" } }
+					{ description: { $regex: escapedTerm, $options: "i" } },
+					{ roadName: { $regex: escapedTerm, $options: "i" } },
+					{ busStopCode: { $regex: escapedTerm, $options: "i" } }
 				]
 			}
 		});
 
-		if (busStops) {
-			return res.status(200).json({
-				msg: `Successfully searched and found ${busStops.length} bus stops`,
-				details: busStops,
-			});
-		}
-
-		return res
-			.status(404)
-			.json({ msg: "No bus stops found", details: null });
+		return res.status(200).json({
+			msg: `Successfully searched and found ${busStops.length} bus stops`,
+			details: busStops,
+		});
 	} catch (error) {
-		console.error(error.message);
 		return res.status(500).json({ msg: "Server Error" });
 	}
 });
 
 router.get("/nearest", async (req, res) => {
 	try {
-		if (!req.query.latitude || !req.query.longitude) {
+		const latitudeParam = req.query.latitude;
+		const longitudeParam = req.query.longitude;
+
+		if (
+			typeof latitudeParam !== "string" || !latitudeParam ||
+			typeof longitudeParam !== "string" || !longitudeParam
+		) {
 			return res
-				.status(422)
+				.status(400)
 				.json({ msg: "Must provide both latitude and longitude" });
 		}
 
-		console.log("Longitude: " + req.query.longitude);
-		console.log("Latitude: " + req.query.latitude);
-		console.log("Max Distance: " + req.query.maxDistance);
+		const latitude = parseFloat(latitudeParam);
+		const longitude = parseFloat(longitudeParam);
+
+		if (
+			!isFinite(latitude) || latitude < -90 || latitude > 90 ||
+			!isFinite(longitude) || longitude < -180 || longitude > 180
+		) {
+			return res.status(400).json({ msg: "Invalid latitude or longitude" });
+		}
+
+		let maxDistance;
+		if (req.query.maxDistance !== undefined) {
+			if (typeof req.query.maxDistance !== "string") {
+				return res.status(400).json({ msg: "Invalid maxDistance" });
+			}
+			maxDistance = parseInt(req.query.maxDistance, 10);
+			if (!isFinite(maxDistance) || maxDistance < 50 || maxDistance > 100000) {
+				return res.status(400).json({ msg: "Invalid maxDistance" });
+			}
+		} else {
+			maxDistance = config.MAX_DISTANCE_IN_METRES ?? 300;
+		}
+
+		let limit = 20;
+		if (req.query.limit !== undefined) {
+			if (typeof req.query.limit !== "string") {
+				return res.status(400).json({ msg: "Invalid limit" });
+			}
+			limit = parseInt(req.query.limit, 10);
+			if (!isFinite(limit) || limit < 1) {
+				return res.status(400).json({ msg: "Invalid limit" });
+			}
+			if (limit > 100) {
+				limit = 100;
+			}
+		}
 
 		// Search for bus stops nearby
 		// Reference: https://docs.mongodb.com/manual/reference/operator/query/near/#mongodb-query-op.-near
@@ -103,25 +123,19 @@ router.get("/nearest", async (req, res) => {
 					$geoNear: {
 						near: {
 							type: "Point",
-							coordinates: [parseFloat(String(req.query.longitude)), parseFloat(String(req.query.latitude))],
+							coordinates: [longitude, latitude],
 						},
 						distanceField: "distance",
-						maxDistance: req.query.maxDistance
-							? parseInt(String(req.query.maxDistance))
-							: config.MAX_DISTANCE_IN_METRES,
+						maxDistance: maxDistance,
 						query: {},
 					},
 				},
+				{ $limit: limit },
 			],
 		});
 
-		// Nearest bus stop is the first one in the list
-		if (busStopsNearby) {
-			return res.status(200).json({ busStopsNearby: busStopsNearby });
-		}
-		return res.status(404).json({ msg: "No bus stops nearby" });
+		return res.status(200).json({ busStopsNearby: busStopsNearby ?? [] });
 	} catch (error) {
-		console.error(error.message);
 		return res.status(500).json({ msg: "Server Error" });
 	}
 });
@@ -133,17 +147,22 @@ router.get("/:code", async (req, res) => {
 			return res.status(422).json({ msg: "No bus stop code provided" });
 		}
 
-		const details = await getBusStopDetails(code);
+		let details;
+		try {
+			details = await getBusArrivals(code);
+		} catch (error) {
+			return res.status(502).json({ msg: "Upstream unavailable", code: "upstream_unavailable" });
+		}
 
 		return res.status(200).json({ data: details });
 	} catch (error) {
-		console.error(error.message);
 		return res.status(500).json({ msg: "Server Error" });
 	}
 });
 
 router.post(
 	"/",
+	authMiddleware,
 	[
 		// Validators
 		check("BusStopCode", "Bus Stop Code is required").not().isEmpty(),
@@ -152,7 +171,11 @@ router.post(
 		check("Longitude", "Longitude is required").not().isEmpty(),
 		check("Latitude", "Latitude is required").not().isEmpty(),
 	],
-	async (req, res) => {
+	async (req: any, res) => {
+		if (!req.user?.isAdmin) {
+			return res.status(403).json({ msg: "You must be an admin to do this" });
+		}
+
 		const errors = validationResult(req);
 
 		if (!errors.isEmpty()) {
@@ -163,9 +186,19 @@ router.post(
 			BusStopCode,
 			RoadName,
 			Description,
-			Longitude = 0,
-			Latitude = 0,
+			Longitude,
+			Latitude,
 		} = req.body;
+
+		const longitude = Number(Longitude);
+		const latitude = Number(Latitude);
+
+		if (
+			!isFinite(longitude) || longitude < -180 || longitude > 180 ||
+			!isFinite(latitude) || latitude < -90 || latitude > 90
+		) {
+			return res.status(400).json({ msg: "Invalid Longitude or Latitude" });
+		}
 
 		try {
 			const busStop = await prisma.busStop.findFirst(
@@ -193,15 +226,14 @@ router.post(
 						roadName: RoadName,
 						description: Description,
 						location: {
-							Longitude,
-							Latitude
+							type: "Point",
+							coordinates: [longitude, latitude]
 						},
 					}
 				});
 
-			res.status(200).json({ msg: "Created Bus Stop", busStop: newBusStop });
+			return res.status(201).json({ msg: "Created Bus Stop", busStop: newBusStop });
 		} catch (error) {
-			console.error(error.message);
 			return res.status(500).json({ msg: "Server Error" });
 		}
 	}

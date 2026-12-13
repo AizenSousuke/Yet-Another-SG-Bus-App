@@ -1,14 +1,33 @@
 export const GetBusStopByCode = jest.fn().mockResolvedValue({
     busStop: {
-        Description: "Sample Description",
-        RoadName: "Sample Road Name",
-        BusStopCode: "44221",
-        Location: [
-            103.771459794786,
-            1.37656055754166
-        ],
+        busStopCode: "44221",
+        description: "Sample Description",
+        roadName: "Sample Road Name",
+        location: {
+            type: "Point",
+            coordinates: [
+                103.771459794786,
+                1.37656055754166
+            ]
+        },
     }
 });
+export const GetBusRouteDataWithBusStopCode = jest.fn().mockImplementation(
+    async (serviceNo: string, busStopCode: string) => ({
+        routes: [
+            {
+                serviceNo: serviceNo ?? "171",
+                busStopCode: busStopCode ?? "44221",
+                wd_firstBus: "0530",
+                wd_lastBus: "2330",
+                sat_firstBus: "0600",
+                sat_lastBus: "2330",
+                sun_firstBus: "0600",
+                sun_lastBus: "2330"
+            }
+        ]
+    })
+);
 export const GetBusStop = jest.fn().mockResolvedValue({
     data: {
         BusStopCode: "44221",
@@ -25,7 +44,8 @@ export const GetBusStop = jest.fn().mockResolvedValue({
                     VisitNumber: "1",
                     Load: "SEA",
                     Feature: "WAB",
-                    Type: "SD"
+                    Type: "SD",
+                    Monitored: 1
                 },
                 NextBus2: {
                     OriginCode: "59009",
@@ -33,10 +53,11 @@ export const GetBusStop = jest.fn().mockResolvedValue({
                     EstimatedArrival: "2023-02-15T09:21:10+08:00",
                     Latitude: "1.402927",
                     Longitude: "103.7734205",
-                    VisitNumber: "1",
+                    VisitNumber: "2",
                     Load: "SEA",
                     Feature: "WAB",
-                    Type: "SD"
+                    Type: "SD",
+                    Monitored: 1
                 },
                 NextBus3: {
                     OriginCode: "59009",
@@ -47,7 +68,8 @@ export const GetBusStop = jest.fn().mockResolvedValue({
                     VisitNumber: "1",
                     Load: "SEA",
                     Feature: "WAB",
-                    Type: "SD"
+                    Type: "SD",
+                    Monitored: 1
                 }
             },
             {
@@ -60,9 +82,10 @@ export const GetBusStop = jest.fn().mockResolvedValue({
                     Latitude: "1.3856701666666666",
                     Longitude: "103.757206",
                     VisitNumber: "1",
-                    Load: "SEA",
+                    Load: "LSD",
                     Feature: "WAB",
-                    Type: "DD"
+                    Type: "DD",
+                    Monitored: 1
                 },
                 NextBus2: {
                     OriginCode: "44989",
@@ -73,7 +96,8 @@ export const GetBusStop = jest.fn().mockResolvedValue({
                     VisitNumber: "1",
                     Load: "SEA",
                     Feature: "WAB",
-                    Type: "BD"
+                    Type: "BD",
+                    Monitored: 1
                 },
                 NextBus3: {
                     OriginCode: "44989",
@@ -84,7 +108,8 @@ export const GetBusStop = jest.fn().mockResolvedValue({
                     VisitNumber: "1",
                     Load: "SEA",
                     Feature: "WAB",
-                    Type: "DD"
+                    Type: "DD",
+                    Monitored: 1
                 }
             },
             {
@@ -94,12 +119,13 @@ export const GetBusStop = jest.fn().mockResolvedValue({
                     OriginCode: "02099",
                     DestinationCode: "46009",
                     EstimatedArrival: "2023-02-15T09:21:53+08:00",
-                    Latitude: "1.3340475",
-                    Longitude: "103.81220866666666",
+                    Latitude: "0.0",
+                    Longitude: "0.0",
                     VisitNumber: "1",
                     Load: "SEA",
                     Feature: "WAB",
-                    Type: "SD"
+                    Type: "SD",
+                    Monitored: 0
                 },
                 NextBus2: {
                     OriginCode: "02099",
@@ -110,7 +136,8 @@ export const GetBusStop = jest.fn().mockResolvedValue({
                     VisitNumber: "1",
                     Load: "SEA",
                     Feature: "WAB",
-                    Type: "SD"
+                    Type: "SD",
+                    Monitored: 1
                 },
                 NextBus3: {
                     OriginCode: "02099",
@@ -121,7 +148,8 @@ export const GetBusStop = jest.fn().mockResolvedValue({
                     VisitNumber: "1",
                     Load: "SEA",
                     Feature: "WAB",
-                    Type: "SD"
+                    Type: "SD",
+                    Monitored: 1
                 }
             },
             {
@@ -136,7 +164,8 @@ export const GetBusStop = jest.fn().mockResolvedValue({
                     VisitNumber: "1",
                     Load: "SEA",
                     Feature: "WAB",
-                    Type: "DD"
+                    Type: "DD",
+                    Monitored: 1
                 },
                 NextBus2: {
                     OriginCode: "46009",
@@ -147,7 +176,8 @@ export const GetBusStop = jest.fn().mockResolvedValue({
                     VisitNumber: "1",
                     Load: "SEA",
                     Feature: "WAB",
-                    Type: "DD"
+                    Type: "DD",
+                    Monitored: 1
                 },
                 NextBus3: {
                     OriginCode: "46009",
@@ -158,7 +188,8 @@ export const GetBusStop = jest.fn().mockResolvedValue({
                     VisitNumber: "1",
                     Load: "SEA",
                     Feature: "WAB",
-                    Type: "SD"
+                    Type: "SD",
+                    Monitored: 1
                 }
             },
             {
@@ -173,7 +204,8 @@ export const GetBusStop = jest.fn().mockResolvedValue({
                     VisitNumber: "1",
                     Load: "SDA",
                     Feature: "WAB",
-                    Type: "SD"
+                    Type: "SD",
+                    Monitored: 1
                 },
                 NextBus2: {
                     OriginCode: "46009",
@@ -184,7 +216,8 @@ export const GetBusStop = jest.fn().mockResolvedValue({
                     VisitNumber: "1",
                     Load: "SEA",
                     Feature: "WAB",
-                    Type: "DD"
+                    Type: "DD",
+                    Monitored: 1
                 },
                 NextBus3: {
                     OriginCode: "46009",
@@ -195,7 +228,8 @@ export const GetBusStop = jest.fn().mockResolvedValue({
                     VisitNumber: "1",
                     Load: "SEA",
                     Feature: "WAB",
-                    Type: "DD"
+                    Type: "DD",
+                    Monitored: 1
                 }
             },
             {
@@ -210,7 +244,8 @@ export const GetBusStop = jest.fn().mockResolvedValue({
                     VisitNumber: "1",
                     Load: "SEA",
                     Feature: "WAB",
-                    Type: "DD"
+                    Type: "DD",
+                    Monitored: 1
                 },
                 NextBus2: {
                     OriginCode: "45009",
@@ -221,7 +256,8 @@ export const GetBusStop = jest.fn().mockResolvedValue({
                     VisitNumber: "1",
                     Load: "SEA",
                     Feature: "WAB",
-                    Type: "DD"
+                    Type: "DD",
+                    Monitored: 1
                 },
                 NextBus3: {
                     OriginCode: "45009",
@@ -232,7 +268,8 @@ export const GetBusStop = jest.fn().mockResolvedValue({
                     VisitNumber: "1",
                     Load: "SEA",
                     Feature: "WAB",
-                    Type: "DD"
+                    Type: "DD",
+                    Monitored: 1
                 }
             },
             {
@@ -247,7 +284,8 @@ export const GetBusStop = jest.fn().mockResolvedValue({
                     VisitNumber: "1",
                     Load: "SEA",
                     Feature: "WAB",
-                    Type: "SD"
+                    Type: "SD",
+                    Monitored: 1
                 },
                 NextBus2: {
                     OriginCode: "45009",
@@ -258,18 +296,20 @@ export const GetBusStop = jest.fn().mockResolvedValue({
                     VisitNumber: "1",
                     Load: "SEA",
                     Feature: "WAB",
-                    Type: "SD"
+                    Type: "SD",
+                    Monitored: 1
                 },
                 NextBus3: {
-                    OriginCode: "45009",
-                    DestinationCode: "45009",
-                    EstimatedArrival: "2023-02-15T09:39:57+08:00",
-                    Latitude: "0",
-                    Longitude: "0",
-                    VisitNumber: "1",
-                    Load: "SEA",
-                    Feature: "WAB",
-                    Type: "SD"
+                    OriginCode: "",
+                    DestinationCode: "",
+                    EstimatedArrival: "",
+                    Latitude: "",
+                    Longitude: "",
+                    VisitNumber: "",
+                    Load: "",
+                    Feature: "",
+                    Type: "",
+                    Monitored: 0
                 }
             },
             {
@@ -284,7 +324,8 @@ export const GetBusStop = jest.fn().mockResolvedValue({
                     VisitNumber: "1",
                     Load: "SEA",
                     Feature: "WAB",
-                    Type: "SD"
+                    Type: "SD",
+                    Monitored: 1
                 },
                 NextBus2: {
                     OriginCode: "44009",
@@ -295,7 +336,8 @@ export const GetBusStop = jest.fn().mockResolvedValue({
                     VisitNumber: "1",
                     Load: "SEA",
                     Feature: "WAB",
-                    Type: "SD"
+                    Type: "SD",
+                    Monitored: 1
                 },
                 NextBus3: {
                     OriginCode: "44009",
@@ -306,7 +348,48 @@ export const GetBusStop = jest.fn().mockResolvedValue({
                     VisitNumber: "1",
                     Load: "SEA",
                     Feature: "WAB",
-                    Type: "SD"
+                    Type: "SD",
+                    Monitored: 1
+                }
+            },
+            {
+                ServiceNo: "225G",
+                Operator: "SBST",
+                NextBus: {
+                    OriginCode: "45009",
+                    DestinationCode: "45009",
+                    EstimatedArrival: "2023-02-15T09:18:31+08:00",
+                    Latitude: "1.3882765",
+                    Longitude: "103.7642615",
+                    VisitNumber: "1",
+                    Load: "SEA",
+                    Feature: "WAB",
+                    Type: "SD",
+                    Monitored: 1
+                },
+                NextBus2: {
+                    OriginCode: "45009",
+                    DestinationCode: "45009",
+                    EstimatedArrival: "2023-02-15T09:28:18+08:00",
+                    Latitude: "1.3828756666666666",
+                    Longitude: "103.74281433333333",
+                    VisitNumber: "1",
+                    Load: "SDA",
+                    Feature: "WAB",
+                    Type: "DD",
+                    Monitored: 1
+                },
+                NextBus3: {
+                    OriginCode: "45009",
+                    DestinationCode: "45009",
+                    EstimatedArrival: "2023-02-15T09:43:41+08:00",
+                    Latitude: "0",
+                    Longitude: "0",
+                    VisitNumber: "1",
+                    Load: "SEA",
+                    Feature: "WAB",
+                    Type: "BD",
+                    Monitored: 1
                 }
             }
         ]

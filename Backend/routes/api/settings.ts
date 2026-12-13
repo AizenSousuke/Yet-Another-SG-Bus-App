@@ -1,4 +1,3 @@
-import { Direction } from './../../../Frontend/app/classes/Enums';
 import express from "express";
 const router = express.Router();
 import authMiddleware from "../../middleware/auth";
@@ -7,61 +6,73 @@ import { IBusStopBuses } from '../../models/BusStopBuses';
 import prisma from "../../classes/PrismaSingleton";
 // const prisma = PrismaSingleton.getPrisma();
 
+// Local copy of the frontend Direction enum values (FE sends these strings).
+// Kept local so the backend no longer imports from Frontend/.
+const Direction = {
+	GoingOut: "GoingOut",
+	GoingHome: "GoingHome",
+} as const;
+
+// Whitelist mapping from a validated Direction value to the Prisma relation
+// field name. Never use a user-supplied string directly as an include/update key.
+const DIRECTION_FIELD = {
+	GoingOut: "goingOut",
+	GoingHome: "goingHome",
+} as const;
+
 /**
  * Get the settings object
  */
 router.get("/", authMiddleware, async (req: any, res) => {
-	console.log("Request headers: " + JSON.stringify(req.headers));
-	console.log("Request url: " + req.url);
-	console.log("Req user: " + JSON.stringify(req.user));
-	console.log("Req user id: " + JSON.stringify(req.user.id));
-	const settings = await prisma.setting.findFirst({
-		where: {
-			userId: req.user.id
-		},
-		include: {
-			settingsSchema: {
-				include: {
-					goingHome: {
-						include: {
-							busStop: true,
-							busStopServices: {
-								include: {
-									busService: true
+	try {
+		const settings = await prisma.setting.findFirst({
+			where: {
+				userId: req.user.id
+			},
+			include: {
+				settingsSchema: {
+					include: {
+						goingHome: {
+							include: {
+								busStop: true,
+								busStopServices: {
+									include: {
+										busService: true
+									}
 								}
 							}
-						}
-					},
-					goingOut: {
-						include: {
-							busStop: true,
-							busStopServices: {
-								include: {
-									busService: true
+						},
+						goingOut: {
+							include: {
+								busStop: true,
+								busStopServices: {
+									include: {
+										busService: true
+									}
 								}
 							}
 						}
 					}
 				}
 			}
+		});
+
+		if (!settings) {
+			return res
+				.status(200)
+				.json({
+					settings: null,
+					msg: "There are no settings for this user."
+				});
 		}
-	});
 
-	if (!settings) {
-		console.log("No settings in database");
-		return res
-			.status(200)
-			.json({
-				settings: null,
-				msg: "There are no settings for this user."
-			});
+		return res.status(200).json({
+			msg: "Successfully loaded settings",
+			settings: settings,
+		});
+	} catch (error) {
+		return res.status(500).json({ msg: "Server error" });
 	}
-
-	console.log("Successfully loaded settings: " + JSON.stringify(settings));
-	return res.status(200).json({
-		msg: "Successfully loaded settings",
-		settings: settings,
-	});
 });
 
 /**
@@ -73,10 +84,19 @@ router.put(
 	authMiddleware,
 	async (req: any, res) => {
 		try {
-			console.log("Updating settings");
 			const userId = req.user.id;
-			console.log("req.user: " + JSON.stringify(req.user));
-			console.log("req.body: " + JSON.stringify(req.body));
+
+			const goingOutCodes = req.body?.settings?.GoingOut;
+			const goingHomeCodes = req.body?.settings?.GoingHome;
+
+			if (
+				!Array.isArray(goingOutCodes) ||
+				!Array.isArray(goingHomeCodes) ||
+				!goingOutCodes.every((busStopCode: any) => typeof busStopCode === "string") ||
+				!goingHomeCodes.every((busStopCode: any) => typeof busStopCode === "string")
+			) {
+				return res.status(400).json({ msg: "GoingOut and GoingHome must be arrays of bus stop codes" });
+			}
 
 			const existingSettings = await prisma.setting.upsert({
 				where: { userId: userId },
@@ -85,22 +105,24 @@ router.put(
 						update: {
 							goingOut: {
 								set: [], // Remove all entries before updating
-								create: req.body.settings.GoingOut.map(busStopCode => ({
+								create: goingOutCodes.map(busStopCode => ({
 									busStop: {
 										connect: {
 											busStopCode: busStopCode
 										}
 									},
+									userId: userId,
 								}))
 							},
 							goingHome: {
 								set: [], // Remove all entries before updating
-								create: req.body.settings.GoingHome.map(busStopCode => ({
+								create: goingHomeCodes.map(busStopCode => ({
 									busStop: {
 										connect: {
 											busStopCode: busStopCode
 										}
 									},
+									userId: userId,
 								}))
 							}
 						}
@@ -111,10 +133,24 @@ router.put(
 					settingsSchema: {
 						create: {
 							goingHome: {
-								create: []
+								create: goingHomeCodes.map(busStopCode => ({
+									busStop: {
+										connect: {
+											busStopCode: busStopCode
+										}
+									},
+									userId: userId,
+								}))
 							},
 							goingOut: {
-								create: []
+								create: goingOutCodes.map(busStopCode => ({
+									busStop: {
+										connect: {
+											busStopCode: busStopCode
+										}
+									},
+									userId: userId,
+								}))
 							},
 							userId: userId
 						}
@@ -130,12 +166,9 @@ router.put(
 				}
 			});
 
-			console.log("existingSettings:", existingSettings);
-
 			return res.status(200).json({ msg: "Successfully updated settings." });
 		} catch (error) {
-			console.error(error);
-			return res.status(500).json({ msg: "Something went wrong." });
+			return res.status(500).json({ msg: "Server error" });
 		}
 	}
 );
@@ -148,7 +181,11 @@ router.put("/update",
 	async (req: any, res) => {
 		try {
 			const userId = req.user.id;
-			const { code, GoingOut } = req.body;
+			const { code, GoingOut } = req.body ?? {};
+
+			if (typeof code !== "string" || !code || typeof GoingOut !== "boolean") {
+				return res.status(400).json({ msg: "code must be a non-empty string and GoingOut must be a boolean" });
+			}
 
 			// Find the bus stop matching the code
 			const busStop = await prisma.busStop.findUnique({
@@ -244,8 +281,7 @@ router.put("/update",
 
 			return res.status(200).json({ msg: "Successfully updated code to settings", settings: updatedSettings });
 		} catch (error) {
-			console.error("Error updating settings:", error);
-			return res.status(500).json({ error: "Failed to update settings" });
+			return res.status(500).json({ msg: "Server error" });
 		}
 	});
 
@@ -257,7 +293,11 @@ router.put("/remove",
 	async (req: any, res) => {
 		try {
 			const userId = req.user.id;
-			const { code, GoingOut } = req.body;
+			const { code, GoingOut } = req.body ?? {};
+
+			if (typeof code !== "string" || !code || typeof GoingOut !== "boolean") {
+				return res.status(400).json({ msg: "code must be a non-empty string and GoingOut must be a boolean" });
+			}
 
 			// Find the bus stop matching the code
 			const busStop = await prisma.busStop.findUnique({
@@ -287,8 +327,7 @@ router.put("/remove",
 
 			return res.status(200).json({ msg: "Successfully removed code from settings", settings: updatedSettings });
 		} catch (error) {
-			console.error("Error updating settings:", error);
-			return res.status(500).json({ error: "Failed to update settings" });
+			return res.status(500).json({ msg: "Server error" });
 		}
 	});
 
@@ -331,8 +370,7 @@ router.delete("/delete",
 
 			return res.status(200).json({ msg: "Successfully deleted settings", settings: null });
 		} catch (error) {
-			console.error("Error deleting settings:", error);
-			return res.status(500).json({ error: "Failed to delete settings" });
+			return res.status(500).json({ msg: "Server error" });
 		}
 	});
 
@@ -343,101 +381,86 @@ router.delete("/delete",
 router.get("/busStop/details/:direction/:code",
 	authMiddleware,
 	async (req: any, res) => {
-		console.warn("Getting bus stop details from settings");
-		const userId = req.user.id;
-		const { direction, code } = req.params;
-		console.log("Bus stop details: " + userId, direction, code);
+		try {
+			const userId = req.user.id;
+			const { direction, code } = req.params;
 
-		const details = await prisma.setting.findFirst({
-			where: {
-				userId: userId,
-				settingsSchema: {
-					userId: userId,
-					goingOut: {
-						every: {
-							busStop: {
-								busStopCode: code
-							}
-						}
-					},
-					goingHome: {
-						every: {
-							busStop: {
-								busStopCode: code
-							}
-						}
-					}
-				}
-			},
-			include: {
-				settingsSchema: {
-					include: {
-						goingHome: {
-							include: {
-								busStop: true,
-								busStopServices: {
-									include: {
-										busService: true
-									}
-								}
-							}
-						},
-						goingOut: {
-							include: {
-								busStop: true,
-								busStopServices: {
-									include: {
-										busService: true
-									}
-								}
-							}
-						}
-					}
-				}
+			if (direction !== Direction.GoingOut && direction !== Direction.GoingHome) {
+				return res.status(400).json({ msg: "Invalid direction" });
 			}
-		});
 
-		console.log("Details: ", details);
+			if (!code) {
+				return res.status(400).json({ msg: "Please provide a bus stop code" });
+			}
 
-		// Will get bus stop buses and the settings data and massage them to show the correct buses that are tracked.
-		const busStopBuses = await prisma.busRoute.findMany({
-			where: {
-				busStopCode: code,
-			},
-		});
+			const details = await prisma.setting.findFirst({
+				where: {
+					userId: userId
+				},
+				include: {
+					settingsSchema: {
+						include: {
+							goingHome: {
+								include: {
+									busStop: true,
+									busStopServices: {
+										include: {
+											busService: true
+										}
+									}
+								}
+							},
+							goingOut: {
+								include: {
+									busStop: true,
+									busStopServices: {
+										include: {
+											busService: true
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			});
 
-		const trackedBuses = details?.settingsSchema ?
-			direction == Direction.GoingOut ?
-				details.settingsSchema?.goingOut :
-				details.settingsSchema?.goingHome :
-			[];
+			// Will get bus stop buses and the settings data and massage them to show the correct buses that are tracked.
+			const busStopBuses = await prisma.busRoute.findMany({
+				where: {
+					busStopCode: code,
+				},
+			});
 
-		// Get the bus service number from the settings
-		const data: IBusStopBuses[] = busStopBuses.map(src => ({
-			busStopCode: src.busStopCode,
-			busService: src.serviceNo,
-			tracked: details == null || trackedBuses.length == 0 ? true : src.serviceNo in trackedBuses.flatMap(s => s.busStopServices.map(b => b.busService.serviceNo)) ? true : false
-		}));
+			const trackedBuses = details?.settingsSchema ?
+				direction == Direction.GoingOut ?
+					details.settingsSchema?.goingOut :
+					details.settingsSchema?.goingHome :
+				[];
 
-		// console.log("busStopBuses: ", busStopBuses);
-		console.log("data: ", data);
+			const trackedServiceNos = trackedBuses.flatMap(s => s.busStopServices.map(b => b.busService.serviceNo));
 
-		if (details == null) {
-			console.log("Details is null. All busses shown.");
+			// Get the bus service number from the settings
+			const data: IBusStopBuses[] = busStopBuses.map(src => ({
+				busStopCode: src.busStopCode,
+				busService: src.serviceNo,
+				tracked: details == null ? true : trackedServiceNos.includes(src.serviceNo)
+			}));
+
+			if (details == null) {
+				return res.json({
+					msg: "All buses shown",
+					data: data
+				});
+			}
+
 			return res.json({
-				msg: "All buses shown",
+				msg: "Some busses is shown",
 				data: data
 			});
+		} catch (error) {
+			return res.status(500).json({ msg: "Server error" });
 		}
-
-		if (direction == Direction.GoingHome) {
-			// details.settingsSchema.goingHome.(src => src.)
-		}
-
-		return res.json({
-			msg: "Some busses is shown",
-			data: data
-		});
 	}
 );
 
@@ -447,11 +470,13 @@ router.get("/busStop/details/:direction/:code",
 router.post("/update/direction/code/track",
 	authMiddleware,
 	async (req: any, res) => {
-		const { code, direction, serviceNo } = req.body;
+		try {
+		const { code, direction, serviceNo } = req.body ?? {};
 		const userId = req.user.id;
-		// camelCase the direction
-		const camelCaseDirection = direction.charAt(0).toLowerCase() + direction.slice(1);
-		console.log("camelCaseDirection:", camelCaseDirection);
+		const directionField = typeof direction === "string" ? DIRECTION_FIELD[direction as keyof typeof DIRECTION_FIELD] : undefined;
+		if (!directionField || typeof code !== "string" || !code || typeof serviceNo !== "string" || !serviceNo) {
+			return res.status(400).json({ msg: "direction, code and serviceNo are required" });
+		}
 		const settings = await prisma.setting.findUnique({
 			where: {
 				userId: userId
@@ -459,7 +484,7 @@ router.post("/update/direction/code/track",
 			include: {
 				settingsSchema: {
 					include: {
-						[camelCaseDirection]: {
+						[directionField]: {
 							include: {
 								busStop: true
 							}
@@ -479,6 +504,10 @@ router.post("/update/direction/code/track",
 			}
 		});
 
+		if (!busStop) {
+			return res.status(404).json({ msg: "Bus stop not found" });
+		}
+
 		const busStopSetting = await prisma.busStopSetting.findUnique({
 			where: {
 				busStopId_userId: {
@@ -495,8 +524,6 @@ router.post("/update/direction/code/track",
 			}
 		});
 
-		console.log("Bus stop setting: ", busStopSetting);
-
 		if (!busStopSetting) {
 			return res.status(404).json({ msg: "Bus stop setting not found. Please add the bus stop first." });
 		}
@@ -508,12 +535,20 @@ router.post("/update/direction/code/track",
 			}
 		});
 
+		if (!busRoute) {
+			return res.status(404).json({ msg: "Bus route not found" });
+		}
+
 		const busService = await prisma.busService.findFirst({
 			where: {
 				serviceNo: serviceNo,
 				direction: busRoute.direction
 			}
 		});
+
+		if (!busService) {
+			return res.status(404).json({ msg: "Bus service not found" });
+		}
 
 		const existingBusStopService = await prisma.busStopService.findUnique({
 			where: {
@@ -524,21 +559,16 @@ router.post("/update/direction/code/track",
 			},
 		});
 
-		console.log("Existing bus stop service: ", existingBusStopService, busStopSetting.id, busService.id);
-
-		console.log("Updating settings");
-
 		var updatedSettings;
 
-		if (camelCaseDirection == "goingOut") {
-			updatedSettings = await prisma.setting.update({
+		updatedSettings = await prisma.setting.update({
 				where: {
 					userId: userId
 				},
 				data: {
 					settingsSchema: {
 						update: {
-							goingOut: {
+							[directionField]: {
 								upsert: {
 									where: {
 										busStopId_userId: {
@@ -585,7 +615,6 @@ router.post("/update/direction/code/track",
 					}
 				}
 			});
-		}
 
 		return res
 			.status(200)
@@ -593,6 +622,9 @@ router.post("/update/direction/code/track",
 				msg: "Successfully updated tracked buses at bus stop",
 				settings: updatedSettings
 			});
+		} catch (error) {
+			return res.status(500).json({ msg: "Server error" });
+		}
 	});
 
 /**
@@ -601,11 +633,13 @@ router.post("/update/direction/code/track",
 router.post("/update/direction/code/untrack",
 	authMiddleware,
 	async (req: any, res) => {
-		const { code, direction, serviceNo } = req.body;
+		try {
+		const { code, direction, serviceNo } = req.body ?? {};
 		const userId = req.user.id;
-		// camelCase the direction
-		const camelCaseDirection = direction.charAt(0).toLowerCase() + direction.slice(1);
-		console.log("camelCaseDirection:", camelCaseDirection);
+		const directionField = typeof direction === "string" ? DIRECTION_FIELD[direction as keyof typeof DIRECTION_FIELD] : undefined;
+		if (!directionField || typeof code !== "string" || !code || typeof serviceNo !== "string" || !serviceNo) {
+			return res.status(400).json({ msg: "direction, code and serviceNo are required" });
+		}
 		const settings = await prisma.setting.findUnique({
 			where: {
 				userId: userId
@@ -613,7 +647,7 @@ router.post("/update/direction/code/untrack",
 			include: {
 				settingsSchema: {
 					include: {
-						[camelCaseDirection]: {
+						[directionField]: {
 							include: {
 								busStop: true
 							}
@@ -633,6 +667,10 @@ router.post("/update/direction/code/untrack",
 			}
 		});
 
+		if (!busStop) {
+			return res.status(404).json({ msg: "Bus stop not found" });
+		}
+
 		const busStopSetting = await prisma.busStopSetting.findUnique({
 			where: {
 				busStopId_userId: {
@@ -649,8 +687,6 @@ router.post("/update/direction/code/untrack",
 			}
 		});
 
-		console.log("Bus stop setting: ", busStopSetting);
-
 		if (!busStopSetting) {
 			return res.status(404).json({ msg: "Bus stop setting not found. Please add the bus stop first." });
 		}
@@ -662,12 +698,20 @@ router.post("/update/direction/code/untrack",
 			}
 		});
 
+		if (!busRoute) {
+			return res.status(404).json({ msg: "Bus route not found" });
+		}
+
 		const busService = await prisma.busService.findFirst({
 			where: {
 				serviceNo: serviceNo,
 				direction: busRoute.direction
 			}
 		});
+
+		if (!busService) {
+			return res.status(404).json({ msg: "Bus service not found" });
+		}
 
 		const existingBusStopService = await prisma.busStopService.findUnique({
 			where: {
@@ -678,25 +722,20 @@ router.post("/update/direction/code/untrack",
 			},
 		});
 
-		console.log(existingBusStopService, busStopSetting.id, busService.id);
-
-		console.log("Updating settings");
-
 		var updatedSettings;
 
 		if (!existingBusStopService) {
 			return res.status(404).json({ msg: "Bus service might already have been untracked" });
 		}
 
-		if (camelCaseDirection == "goingOut") {
-			updatedSettings = await prisma.setting.update({
+		updatedSettings = await prisma.setting.update({
 				where: {
 					userId: userId
 				},
 				data: {
 					settingsSchema: {
 						update: {
-							goingOut: {
+							[directionField]: {
 								update: {
 									where: {
 										busStopId_userId: {
@@ -717,7 +756,6 @@ router.post("/update/direction/code/untrack",
 					}
 				}
 			});
-		}
 
 		return res
 			.status(200)
@@ -725,6 +763,8 @@ router.post("/update/direction/code/untrack",
 				msg: "Successfully updated untracked buses at bus stop",
 				settings: updatedSettings
 			});
-
+		} catch (error) {
+			return res.status(500).json({ msg: "Server error" });
+		}
 	});
 export default router;
