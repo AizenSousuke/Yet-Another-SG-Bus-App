@@ -4,7 +4,12 @@ import auth from "../../middleware/auth";
 import { check, validationResult } from "express-validator";
 import prisma from "../../classes/PrismaSingleton";
 
-router.get("/", async (req: any, res) => {
+router.get("/", auth, async (req: any, res) => {
+	if (!req.user?.isAdmin) {
+		return res
+			.status(403)
+			.json({ msg: "You must be an admin to do this" });
+	}
 	return res.status(200).json({ msg: "Ok" });
 });
 
@@ -63,7 +68,6 @@ router.patch(
 			if ((error as any)?.code === "P2025") {
 				return res.status(404).json({ msg: "No user found" });
 			}
-			console.error(error);
 			return res.status(500).json({ msg: "Something went wrong." });
 		}
 	}

@@ -8,6 +8,7 @@ import jwt from "jsonwebtoken";
 import { check, validationResult } from "express-validator";
 import passport from "passport";
 import { rateLimit } from "express-rate-limit";
+import { randomBytes, createHash } from "crypto";
 import prisma from "../../classes/PrismaSingleton";
 
 // Strict limiter for credential/token-check endpoints
@@ -17,6 +18,114 @@ const strictAuthLimiter = rateLimit({
 	standardHeaders: true,
 	legacyHeaders: false,
 });
+
+function parsePositiveDays(value: unknown): number | undefined {
+	const days =
+		typeof value === "number"
+			? value
+			: typeof value === "string"
+				? Number(value)
+				: NaN;
+	return Number.isFinite(days) && days > 0 ? days : undefined;
+}
+
+/**
+ * Token lifetime in seconds. Env TOKEN_EXPIRY_DAYS wins, then the legacy
+ * config value, then a 1-day default. Used for both the JWT `expiresIn`
+ * and the DB tokenExpiryDate so the two never drift apart.
+ */
+export function getTokenExpirySeconds(): number {
+	const fromEnv = parsePositiveDays(process.env.TOKEN_EXPIRY_DAYS);
+	if (fromEnv !== undefined) {
+		return Math.round(fromEnv * 86400);
+	}
+	try {
+		const fromConfig = parsePositiveDays(config.get("TOKEN_EXPIRY_DAYS"));
+		if (fromConfig !== undefined) {
+			return Math.round(fromConfig * 86400);
+		}
+	} catch {
+		// Config absent/invalid: fall through to the default.
+	}
+	return 86400;
+}
+
+function getFrontendLink(): string {
+	if (process.env.FRONTEND_LINK) {
+		return process.env.FRONTEND_LINK;
+	}
+	try {
+		return String(config.get("FRONTEND_LINK") ?? "");
+	} catch {
+		return "";
+	}
+}
+
+// One-time deep-link codes for the Facebook callback redirect (G6).
+// In-memory, single-instance only: codes are lost on restart/redeploy and
+// are not shared across replicas. That is acceptable for a 60s single-use
+// code; move to a shared store (e.g. Redis) if this ever runs multi-instance.
+// Keys are SHA-256(code) hex digests — raw codes are never stored or logged.
+export const EXCHANGE_CODE_TTL_MS = 60_000;
+
+type ExchangeEntry = { token: string; expiresAt: number };
+
+export const exchangeCodes = new Map<string, ExchangeEntry>();
+
+export function hashExchangeCode(code: string): string {
+	return createHash("sha256").update(code).digest("hex");
+}
+
+export function pruneExpiredExchangeCodes(now: number = Date.now()): void {
+	exchangeCodes.forEach((entry, key) => {
+		if (entry.expiresAt <= now) {
+			exchangeCodes.delete(key);
+		}
+	});
+}
+
+export function storeExchangeCode(
+	token: string,
+	now: number = Date.now()
+): string {
+	pruneExpiredExchangeCodes(now);
+	const code = randomBytes(32).toString("hex");
+	exchangeCodes.set(hashExchangeCode(code), {
+		token,
+		expiresAt: now + EXCHANGE_CODE_TTL_MS,
+	});
+	return code;
+}
+
+export function consumeExchangeCode(
+	code: unknown,
+	now: number = Date.now()
+): string | undefined {
+	if (typeof code !== "string" || code.length === 0) {
+		return undefined;
+	}
+	pruneExpiredExchangeCodes(now);
+	const key = hashExchangeCode(code);
+	const entry = exchangeCodes.get(key);
+	// Single-use: delete on first presentation, expired or not.
+	exchangeCodes.delete(key);
+	if (!entry || entry.expiresAt <= now) {
+		return undefined;
+	}
+	return entry.token;
+}
+
+export const exchangeHandler = (req: any, res: any) => {
+	try {
+		const token = consumeExchangeCode(req.body?.code);
+		if (!token) {
+			return res.status(401).json({ msg: "Invalid or expired code" });
+		}
+		return res.status(200).json({ token });
+	} catch {
+		return res.status(500).json({ msg: "Server error" });
+	}
+};
 
 router.get('/test', async (req: any, res) => {
 	return res.status(200).json("OK");
@@ -68,27 +177,57 @@ router.get(
 		scope: ["email"],
 	}),
 	(req: any, res) => {
-		req.session.save(async (error) => {
-			// Update user token
-			await prisma.user.update({
-				where: {
-					email: req.user.email
-				},
-				data: {
-					token: req.user.token
+		const issueCodeAndRedirect = async () => {
+			try {
+				if (!req.user?.email || !req.user?.token) {
+					throw new Error("Missing authenticated user");
 				}
-			});
+				// Update user token
+				await prisma.user.update({
+					where: {
+						email: req.user.email
+					},
+					data: {
+						token: req.user.token
+					}
+				});
 
-			const redirectURL =
-				(process.env.FRONTEND_LINK ?? config.FRONTEND_LINK) +
-				`?token=${req.user.token}`;
-			return res.status(302).redirect(
-				// Redirect back to app
-				redirectURL
-			);
-		});
+				// Never put the token in the URL: hand the app a one-time
+				// code instead, exchanged once at POST /auth/exchange.
+				const code = storeExchangeCode(req.user.token);
+				const redirectURL = getFrontendLink() + `?code=${code}`;
+				return res.status(302).redirect(
+					// Redirect back to app
+					redirectURL
+				);
+			} catch {
+				if (!res.headersSent) {
+					return res.status(500).json({ msg: "Server error" });
+				}
+			}
+		};
+
+		try {
+			if (typeof req.session?.save === "function") {
+				req.session.save(() => {
+					void issueCodeAndRedirect();
+				});
+			} else {
+				void issueCodeAndRedirect();
+			}
+		} catch {
+			if (!res.headersSent) {
+				return res.status(500).json({ msg: "Server error" });
+			}
+		}
 	}
 );
+
+/**
+ * Exchange a one-time deep-link code for the session token it was issued
+ * with. Single-use; valid for 60s. See the in-memory store note above.
+ */
+router.post("/exchange", strictAuthLimiter, exchangeHandler);
 
 /**
  * Check token expiry endpoint
@@ -130,7 +269,7 @@ router.get("/checkTokenExpiry", strictAuthLimiter, async (req: any, res) => {
 /**
  * Logs the current user out
  */
-const logoutHandler = async (req: any, res) => {
+export const logoutHandler = async (req: any, res) => {
 	// Revoke the DB token when we can resolve a user (session user or
 	// x-auth-token header). GET /logout may be unauthenticated, so this
 	// is best-effort and must never crash the handler.
@@ -158,10 +297,14 @@ const logoutHandler = async (req: any, res) => {
 		// Best-effort token revocation; still destroy the session below.
 	}
 
-	// Destroy session best-effort
+	// Destroy session best-effort. Passport >=0.6 requires this callback;
+	// its error (if any) is ignored — DB revocation above already happened
+	// and the session destroy + response below must still run.
 	try {
 		if (typeof req.logout === "function") {
-			req.logout(() => {});
+			req.logout(() => {
+				// Intentionally empty: callback errors must not block logout.
+			});
 		}
 	} catch (error) {
 		// Ignore; session destroy below is also best-effort.
@@ -227,7 +370,7 @@ router.post(
 				},
 			};
 
-			const tokenExpiresIn = 86400;
+			const tokenExpiresIn = getTokenExpirySeconds();
 
 			jwt.sign(
 				payload,
