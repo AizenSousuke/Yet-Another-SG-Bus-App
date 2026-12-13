@@ -3,13 +3,14 @@ const router = express.Router();
 import authMiddleware from "../../middleware/auth";
 import { IBusStopBuses } from '../../models/BusStopBuses';
 import prisma from "../../classes/PrismaSingleton";
+import { sendError, sendList } from "../../util/envelope";
+import { parsePagination, prismaPagination } from "../../util/pagination";
 
-// Local copy of the frontend Direction enum values (FE sends these strings).
-// Kept local so the backend no longer imports from Frontend/.
-const Direction = {
-	GoingOut: "GoingOut",
-	GoingHome: "GoingHome",
-} as const;
+// Shared Direction enum (G12): the single definition lives in
+// shared/schemas/direction.ts and is mirrored to the FE via
+// Frontend/app/classes/Enums.ts. Values are the same "GoingOut"/"GoingHome"
+// strings the FE has always sent.
+import { Direction } from "../../../shared/schemas/direction";
 
 // Whitelist mapping from a validated Direction value to the Prisma relation
 // field name. Never use a user-supplied string directly as an include/update key.
@@ -17,6 +18,16 @@ const DIRECTION_FIELD = {
 	GoingOut: "goingOut",
 	GoingHome: "goingHome",
 } as const;
+
+// Whitelisted sort fields for the details endpoint's busRoutes page (G11).
+const BUS_ROUTE_SORT_FIELDS = [
+	"serviceNo",
+	"busStopCode",
+	"stopSequence",
+	"distance",
+	"direction",
+	"operator",
+] as const;
 
 /**
  * Get the settings object
@@ -391,6 +402,12 @@ router.get("/busStop/details/:direction/:code",
 				return res.status(400).json({ msg: "Please provide a bus stop code" });
 			}
 
+			const parsed = parsePagination(req.query, BUS_ROUTE_SORT_FIELDS, "serviceNo");
+			if (parsed.error || !parsed.pagination) {
+				return sendError(res, 400, "invalid_pagination", parsed.error ?? "Invalid pagination");
+			}
+			const pagination = parsed.pagination;
+
 			const details = await prisma.setting.findFirst({
 				where: {
 					userId: userId
@@ -424,11 +441,14 @@ router.get("/busStop/details/:direction/:code",
 			});
 
 			// Will get bus stop buses and the settings data and massage them to show the correct buses that are tracked.
-			const busStopBuses = await prisma.busRoute.findMany({
-				where: {
-					busStopCode: code,
-				},
-			});
+			const busRouteWhere = { busStopCode: code };
+			const [busStopBuses, busRouteTotal] = await Promise.all([
+				prisma.busRoute.findMany({
+					where: busRouteWhere,
+					...prismaPagination(pagination),
+				}),
+				prisma.busRoute.count({ where: busRouteWhere }),
+			]);
 
 			const trackedBuses = details?.settingsSchema ?
 				direction == Direction.GoingOut ?
@@ -445,16 +465,8 @@ router.get("/busStop/details/:direction/:code",
 				tracked: details == null ? true : trackedServiceNos.includes(src.serviceNo)
 			}));
 
-			if (details == null) {
-				return res.json({
-					msg: "All buses shown",
-					data: data
-				});
-			}
-
-			return res.json({
-				msg: "Some busses is shown",
-				data: data
+			return sendList(res, "data", data, busRouteTotal, pagination, {
+				msg: details == null ? "All buses shown" : "Some busses is shown",
 			});
 		} catch (error) {
 			return res.status(500).json({ msg: "Server error" });

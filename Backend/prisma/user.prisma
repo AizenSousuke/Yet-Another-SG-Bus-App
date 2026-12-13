@@ -15,4 +15,6 @@ model User {
 
     settingId String?  @db.ObjectId
     Setting   Setting?
+
+    authTokens AuthToken[]
 }

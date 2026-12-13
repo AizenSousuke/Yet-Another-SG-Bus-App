@@ -14,6 +14,7 @@
 		"test": "jest --ci",
 		"test:watch": "jest --watch --all --detectOpenHandles",
 		"typecheck": "tsc --noEmit",
+		"generate:api": "openapi-typescript ../Backend/openapi.yaml -o app/api/generated/types.ts",
 		"detoxtest": "npx detox test -c android.emu.mac",
 		"e2e": "node_modules/.bin/jest **/*.e2e.js",
 		"e2etest": "eas build -p android -e test",
@@ -62,7 +63,8 @@
 		"react-native-webview": "13.6.4",
 		"react-redux": "^9.1.2",
 		"redux-logger": "^3.0.6",
-		"redux-persist": "^6.0.0"
+		"redux-persist": "^6.0.0",
+		"zod": "4.6.7"
 	},
 	"devDependencies": {
 		"@babel/core": "^7.20.0",
@@ -83,6 +85,7 @@
 		"fbjs-scripts": "^3.0.1",
 		"jest": "^29.2.1",
 		"jest-expo": "~50.0.4",
+		"openapi-typescript": "7.13.0",
 		"react-test-renderer": "^18.2.0",
 		"supertest": "^6.2.1",
 		"ts-jest": "^29.0.5",

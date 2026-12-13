@@ -1,18 +1,43 @@
 const express = require("express");
-const { CatchError } = require("../../util/ErrorUtil").default;
 const router = express.Router();
 import prisma from "../../classes/PrismaSingleton";
+import { getRequestLogger } from "../../util/logger";
+import { sendError, sendList } from "../../util/envelope";
+import { parsePagination, prismaPagination } from "../../util/pagination";
+
+const BUS_SERVICE_SORT_FIELDS = [
+	"serviceNo",
+	"operator",
+	"direction",
+	"category",
+	"originCode",
+	"destinationCode",
+] as const;
 
 router.get("/", async (req, res) => {
 	try {
-		const services = await prisma.busService.findMany({});
-		if (!services) {
-			return res.status(404).json({ msg: "No bus services found" });
+		const parsed = parsePagination(
+			req.query,
+			BUS_SERVICE_SORT_FIELDS,
+			"serviceNo"
+		);
+		if (parsed.error || !parsed.pagination) {
+			return sendError(res, 400, "invalid_pagination", parsed.error ?? "Invalid pagination");
 		}
+		const pagination = parsed.pagination;
 
-		return res.status(200).json({ services: services });
+		const [services, total] = await Promise.all([
+			prisma.busService.findMany({ ...prismaPagination(pagination) }),
+			prisma.busService.count(),
+		]);
+
+		return sendList(res, "services", services, total, pagination);
 	} catch (error) {
-		CatchError(error, res);
+		getRequestLogger(req).error(
+			{ errMessage: error instanceof Error ? error.message : "unknown error" },
+			"Failed to list bus services"
+		);
+		return sendError(res, 500, "internal_error", "Server error");
 	}
 });
 
