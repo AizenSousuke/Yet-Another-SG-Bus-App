@@ -1,15 +1,8 @@
-const mongoose = require("mongoose");
-const configuration = require("config");
-const db = process.env.mongoURI ?? configuration.get("mongoURI");
-
-export const connectDB = async () => {
-	try {
-		await mongoose.connect(db);
-		console.log("MongoDB connected to", process.env.NODE_ENV, "servers with token expiry days:", configuration.TOKEN_EXPIRY_DAYS);
-	} catch (err) {
-		console.error("MongoDB connection error: {message}",err.message);
-		// Exit process with failure
-		process.exit(1);
-	}
-	console.log("Finished connecting to db");
+// Prisma is the only live ORM and connects lazily on first query (see
+// classes/PrismaSingleton.ts), so there is no database connection to gate
+// boot on. The Mongoose connection that used to run here was removed with
+// G10: no connection string is read or logged by this module. The export is
+// kept so the existing `connectDB` import in server.ts stays stable.
+export const connectDB = async (): Promise<void> => {
+	return;
 };

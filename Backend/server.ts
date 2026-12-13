@@ -1,15 +1,17 @@
 // The express server
 import express from "express";
+import crypto from "crypto";
 const app = express();
-const PORT = process.env.PORT || 8080;
 import { connectDB } from "./db";
 import cors from "cors";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
-import config from "config";
 import session from "express-session";
 import cookieParser from "cookie-parser";
 import prisma, { disconnectPrisma } from "./classes/PrismaSingleton";
+import { env } from "./util/env";
+
+const PORT = env.PORT;
 
 // Add self signed key for https
 // const https = require("https");
@@ -29,7 +31,7 @@ const FacebookStrategy = require("passport-facebook").Strategy;
 (async () => {
 	await connectDB();
 
-	if (process.env.NODE_ENV !== "test") {
+	if (env.NODE_ENV !== "test") {
 		// To get HTTPS
 		// var server = https.createServer(options, app);
 		// server.listen(PORT, (error, result) => {
@@ -66,18 +68,82 @@ app.use(helmet());
 // Adds middlewares
 // Add body-parser middleware
 app.use(express.json({ limit: "100kb" }));
+
+// Request id: generated per request, exposed on the response header and in
+// res.locals so the 404/error envelopes below can correlate responses.
+app.use((req, res, next) => {
+	const requestId = crypto.randomUUID();
+	(req as any).id = requestId;
+	res.locals.requestId = requestId;
+	res.setHeader("X-Request-Id", requestId);
+	next();
+});
+
+// Session store: the default express-session MemoryStore is single-instance
+// dev/test only (sessions are lost on restart and not shared across
+// instances). Production/multi-instance deployments must set
+// SESSION_STORE=mongo (with DATABASE_URL) to use connect-mongo instead.
+// The mongo store is required lazily so boot never breaks when the mongo
+// session env is absent; any failure falls back to MemoryStore.
+function createSessionStore() {
+	if (env.SESSION_STORE !== "mongo") {
+		return undefined;
+	}
+	if (!env.DATABASE_URL) {
+		console.warn(
+			"SESSION_STORE=mongo but DATABASE_URL is not set; falling back to the in-memory session store (single-instance dev only)."
+		);
+		return undefined;
+	}
+	try {
+		const connectMongo = require("connect-mongo");
+		const MongoStore = connectMongo.default ?? connectMongo;
+		const store = MongoStore.create({
+			mongoUrl: env.DATABASE_URL,
+			collectionName: "sessions",
+			ttl: 24 * 60 * 60,
+		});
+		// connect-mongo keeps its connection promise on `collectionP`; if
+		// Mongo is unreachable and no session is ever touched, that rejection
+		// would otherwise be unhandled and kill the process after boot.
+		// Swallow it here (message only, no connection details): session
+		// operations will surface their own errors to express-session.
+		const collectionP = (store as any)?.collectionP;
+		if (collectionP && typeof collectionP.catch === "function") {
+			collectionP.catch((error: any) => {
+				console.error(
+					"Session store error:",
+					error?.message ?? "unknown error"
+				);
+			});
+		}
+		if (store && typeof store.on === "function") {
+			store.on("error", (error: any) => {
+				console.error(
+					"Session store error:",
+					error?.message ?? "unknown error"
+				);
+			});
+		}
+		return store;
+	} catch (error) {
+		console.warn(
+			"SESSION_STORE=mongo could not be initialised; falling back to the in-memory session store (single-instance dev only)."
+		);
+		return undefined;
+	}
+}
+
 app.use(
 	session({
-		secret:
-			process.env.SESSION_SECRET ??
-			process.env.jwtSecret ??
-			config.get("jwtSecret"),
+		secret: env.SESSION_SECRET,
+		store: createSessionStore(),
 		name: "yasgba.sid",
 		saveUninitialized: false,
 		resave: false,
 		cookie: {
 			httpOnly: true,
-			secure: process.env.NODE_ENV === "production",
+			secure: env.NODE_ENV === "production",
 			sameSite: "lax",
 			maxAge: 24 * 60 * 60 * 1000,
 		},
@@ -86,10 +152,7 @@ app.use(
 app.use(cookieParser());
 
 // Add CORS
-const corsOrigins = (process.env.CORS_ORIGINS ?? "")
-	.split(",")
-	.map((origin) => origin.trim())
-	.filter((origin) => origin.length > 0);
+const corsOrigins = env.corsOrigins;
 app.use(
 	cors(
 		corsOrigins.length > 0
@@ -128,12 +191,9 @@ app.use(passport.session());
 passport.use(
 	new FacebookStrategy(
 		{
-			clientID: process.env.FACEBOOK_APP_ID ?? config.FACEBOOK_APP_ID,
-			clientSecret:
-				process.env.FACEBOOK_APP_SECRET ?? config.FACEBOOK_APP_SECRET,
-			callbackURL:
-				process.env.FACEBOOK_CALLBACK_URL ??
-				config.FACEBOOK_CALLBACK_URL,
+			clientID: env.FACEBOOK_APP_ID,
+			clientSecret: env.FACEBOOK_APP_SECRET,
+			callbackURL: env.FACEBOOK_CALLBACK_URL,
 			profileFields: ["id", "emails", "name"],
 		},
 		async (accessToken, refreshToken, profile, cb) => {
@@ -149,8 +209,7 @@ passport.use(
 				var date = new Date(Date.now());
 				var expiryDate = new Date(date.setDate(
 					date.getDate() +
-					(process.env.TOKEN_EXPIRY_DAYS ??
-						config.get("TOKEN_EXPIRY_DAYS"))
+					env.TOKEN_EXPIRY_DAYS
 				));
 
 				await prisma.user.create({
@@ -178,8 +237,7 @@ passport.use(
 				var date = new Date(Date.now());
 				var expiryDate = new Date(date.setDate(
 					date.getDate() +
-					(process.env.TOKEN_EXPIRY_DAYS ??
-						config.get("TOKEN_EXPIRY_DAYS"))
+					env.TOKEN_EXPIRY_DAYS
 				));
 
 				const updatedUser = await prisma.user.update({
@@ -248,13 +306,32 @@ app.get("/", (req, res) => {
 });
 
 // 404 + generic error handler (must stay after all route mounts)
+// Additive envelope: `msg` is kept byte-identical for FE backward-compat,
+// `error`/`requestId` are added. Stacks and Prisma/driver internals are
+// never sent to clients.
 app.use((req, res) => {
-	res.status(404).json({ msg: "Not found" });
+	const requestId = (res.locals.requestId as string | undefined) ??
+		((req as any).id as string | undefined);
+	res.status(404).json({
+		msg: "Not found",
+		error: { code: "not_found", message: "Not found" },
+		requestId,
+	});
 });
 
 app.use((err, req, res, next) => {
-	console.error(err);
-	return res.status(500).json({ msg: "Server error" });
+	const requestId = (res.locals.requestId as string | undefined) ??
+		((req as any).id as string | undefined);
+	console.error(
+		"Request failed:",
+		requestId ?? "unknown",
+		err instanceof Error ? err.message : "non-Error thrown"
+	);
+	return res.status(500).json({
+		msg: "Server error",
+		error: { code: "internal_error", message: "Server error" },
+		requestId,
+	});
 });
 
 module.exports = app;
