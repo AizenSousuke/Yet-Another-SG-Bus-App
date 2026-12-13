@@ -8,6 +8,7 @@
 		"start": "concurrently \"cd Backend && npx cross-env NODE_ENV=development nodemon server.js\" \"cd Frontend && yarn start\"",
 		"backend": "concurrently \"cd Backend && yarn nodemon server.js\"",
 		"frontend": "adb reverse tcp:8080 tcp:8080 && cd Frontend && yarn start",
+		"start-local": "node scripts/start-local.mjs",
 		"frontend-production": "adb reverse tcp:8080 tcp:8080 && cd Frontend && yarn production",
 		"emulator": "cd Frontend/config && Emulator.bat",
 		"testbackend": "cd Backend && yarn test",
