@@ -36,6 +36,13 @@ export default StyleSheet.create({
 		alignItems: "center",
 		borderRadius: 50,
 	},
+	buttonGroupButton: {
+		margin: 3,
+		height: 70,
+		backgroundColor: "#e6af54",
+		alignItems: "center",
+		borderRadius: 20,
+	},
 	text: {
 		fontSize: 36,
 		fontWeight: "100",
@@ -54,6 +61,13 @@ export default StyleSheet.create({
 		// justifyContent: "center",
 		// Add platform specific code
 		paddingTop: Platform.OS === "android" ? StatusBar.height : 0,
+	},
+	headerStyle: {
+		alignSelf: "center",
+		textAlign: "center",
+		color: "white",
+		fontWeight: "bold",
+		fontSize: 20,
 	},
 	headerText: {
 		fontSize: Platform.OS === "android" ? 25 : 30,
@@ -116,6 +130,7 @@ export default StyleSheet.create({
 		textAlign: "center",
 	},
 	noData: {
+		textAlign: "center",
 		paddingTop: 8,
 	},
 	buttonGroupTextStyle: {},
@@ -150,5 +165,13 @@ export default StyleSheet.create({
 		flex: 0.8,
 		flexDirection: "row",
 		justifyContent: "space-evenly",
+	},
+	busStopNoData: {
+		flex: 1,
+		display: "flex",
+		textAlign: "center",
+		padding: 30,
+		backgroundColor: "white",
+		fontWeight: "600"
 	}
 });

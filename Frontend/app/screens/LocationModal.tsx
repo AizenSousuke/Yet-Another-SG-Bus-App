@@ -11,6 +11,7 @@ import MapView, { Marker, PROVIDER_GOOGLE } from "react-native-maps";
 import { SafeAreaView } from "react-native-safe-area-context";
 import * as API from "../api/api";
 import BusStopListPureComponent from "../components/BusStopListPureComponent";
+import AppStyles from "../../assets/css/AppStyles";
 
 export const LocationModal = () => {
 	const [location, setLocation] = useState({
@@ -21,13 +22,16 @@ export const LocationModal = () => {
 	});
 	const [nearbyBusStops, setNearbyBusStops] = useState([]);
 	const [refreshing, setRefreshing] = useState(false);
+	const [error, setError] = useState<string | null>(null);
 
 	const mapRef = useRef(null);
 	const markerRef = useRef([]);
 
 	useEffect(() => {
 		(async () => {
-			await GetLocationAndUpdate();
+			await GetLocationAndUpdate().catch(() => {
+				// Error state/toast already set by GetLocationAndUpdate.
+			});
 		})();
 	}, []);
 
@@ -65,19 +69,26 @@ export const LocationModal = () => {
 	};
 
 	const GetLocationAndUpdate = async () => {
-		await GetLocation().then(async (loc) => {
+		try {
+			const loc = await GetLocation();
 			if (loc) {
-				// Get nearby bus stops
+				// Get nearby bus stops (throws on failure)
 				const stops = await API.GetNearbyBusStop(
 					loc.longitude,
 					loc.latitude
 				);
-
-				if (stops.busStopsNearby) {
-					setNearbyBusStops(stops.busStopsNearby);
-				}
+				setNearbyBusStops(stops?.busStopsNearby ?? []);
+				setError(null);
 			}
-		});
+		} catch (err: any) {
+			console.error(err);
+			const message =
+				err?.message ?? "Failed to get nearby bus stops";
+			setError(message);
+			setNearbyBusStops([]);
+			ToastAndroid.show(message, ToastAndroid.SHORT);
+			throw err;
+		}
 	};
 
 	const mapStyles = StyleSheet.create({
@@ -85,8 +96,8 @@ export const LocationModal = () => {
 			flex: 1,
 		},
 		map: {
-			height: 250,
-			width: 400,
+			height: "40%",
+			width: "auto",
 		},
 	});
 
@@ -102,24 +113,25 @@ export const LocationModal = () => {
 					maxZoomLevel={17}
 				>
 					{nearbyBusStops &&
+						nearbyBusStops.length > 0 &&
 						nearbyBusStops.map((marker: any, index: number) => (
 							<Marker
 								key={index}
-								identifier={marker.Description}
+								identifier={marker.description}
 								ref={(elem) =>
-									(markerRef.current[marker.BusStopCode] =
+									(markerRef.current[marker.busStopCode] =
 										elem)
 								}
 								title={marker.Description}
 								coordinate={{
-									longitude: marker.Location[0],
-									latitude: marker.Location[1],
+									longitude: marker.location.coordinates[0],
+									latitude: marker.location.coordinates[1],
 								}}
 							/>
 						))}
 				</MapView>
 			) : (
-				<Text>No map loaded.</Text>
+				<Text style={AppStyles.busStopNoData}>No map loaded.</Text>
 			)}
 			<FlatList
 				keyExtractor={(item, index) => index.toString()}
@@ -127,19 +139,18 @@ export const LocationModal = () => {
 					<RefreshControl
 						refreshing={refreshing}
 						onRefresh={() => {
+							setRefreshing(true);
 							GetLocationAndUpdate()
 								.then(() => {
 									ToastAndroid.show(
 										"Updated",
 										ToastAndroid.SHORT
 									);
-									setRefreshing(false);
 								})
-								.catch((error) => {
-									ToastAndroid.show(
-										error,
-										ToastAndroid.SHORT
-									);
+								.catch(() => {
+									// Already toasted / error state set.
+								})
+								.finally(() => {
 									setRefreshing(false);
 								});
 						}}
@@ -148,21 +159,21 @@ export const LocationModal = () => {
 				data={nearbyBusStops}
 				renderItem={({ item }: { item: any }) => (
 					<BusStopListPureComponent
-						name={item.Description}
-						address={item.RoadName}
-						code={item.BusStopCode}
+						name={item.description}
+						address={item.roadName}
+						code={item.busStopCode}
 						CollapseEvent={() => {
 							mapRef.current?.fitToSuppliedMarkers([
-								item.Description,
+								item.description,
 							]);
-							markerRef.current[item.BusStopCode].showCallout();
+							markerRef.current[item.busStopCode].showCallout();
 						}}
 					/>
 				)}
 				ListEmptyComponent={
 					<Text style={{ textAlign: "center" }}>
-						There are no bus stops nearby. Please set the location
-						in the map and swipe down to refresh the list.
+						{error ??
+							"There are no bus stops nearby. Please set the location in the map and swipe down to refresh the list."}
 					</Text>
 				}
 			/>

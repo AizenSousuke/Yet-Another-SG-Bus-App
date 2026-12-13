@@ -1,0 +1,13 @@
+// From LTA DataMall
+model BusStop {
+    id          String   @id @default(auto()) @map("_id") @db.ObjectId
+    busStopCode String   @unique
+    roadName    String
+    description String
+    location    Json
+    createdAt   DateTime @default(now())
+    updatedAt   DateTime @updatedAt
+
+    busStopSetting BusStopSetting[]
+    busRoutes      BusRoute[]
+}

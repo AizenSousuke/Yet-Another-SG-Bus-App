@@ -1,16 +1,18 @@
-import React, { useState } from "react";
-import { RefreshControl, Text } from "react-native";
+import React from "react";
+import { RefreshControl } from "react-native";
 import { ScrollView } from "react-native-gesture-handler";
 import BusStopSaved from "../components/BusStopSaved";
+import { useSelector } from "react-redux";
+import { RootState } from "../redux/store";
 
 const GoingHome = (props: any) => {
-	const [refreshing, setRefreshing] = useState(false);
-
+	const isLoading = useSelector((state: RootState) => state.home.isLoading);
+	const goingHome = useSelector((state: RootState) => state.busStop.goingHome);
 	return (
 		<ScrollView
 			refreshControl={
 				<RefreshControl
-					refreshing={refreshing}
+					refreshing={isLoading}
 					onRefresh={() => {
 						console.log("Refreshing");
 						props.updateSettings();
@@ -18,9 +20,17 @@ const GoingHome = (props: any) => {
 				></RefreshControl>
 			}
 		>
-			{props?.settings?.GoingHome?.map((busStop: any, index: number) => (
-				<BusStopSaved key={index} code={busStop} GoingOut={false} />
-			))}
+			{goingHome.map((key, index) => {
+				// const savedBusStopBuses: ISavedBusStopBuses = storeState.busStop.goingHome[Number(key)];
+				return (
+					<BusStopSaved
+						key={index}
+						code={key.busStop.busStopCode}
+						GoingOut={false}
+						settingsUpdaterFunc={() => props.updateSettings()}
+					/>
+				);
+			})}
 		</ScrollView>
 	);
 };

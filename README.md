@@ -30,31 +30,11 @@ By using this application you agree to not hold us responsible for your bus not 
 
 ## Running the App
 
-Config files to create in the following folders:
+Config files to be created in the following folders:
 
-Backend\db.js
-```
-const mongoose = require("mongoose");
-const config = require("config");
-const db = config.get("mongoURI");
+<details>
 
-const connectDB = async () => {
-	try {
-		await mongoose.connect(db);
-		console.log("MongoDB Connected...");
-	} catch (err) {
-		console.error(err.message);
-		// Exit process with failure
-		process.exit(1);
-	}
-};
-
-module.exports = connectDB;
-
-```
-~~\config\default.json <-- This file is for heroku to make sure that the application does not error out. It doesn't do anything as you get the settings from process.env.xxx in heroku config.
-Backend\config\default.json~~
-<strike>
+### Backend\config\default.json
 ```
 {
     "mongoURI" : "mongodb+srv://username:password@database01cluster.pqete.mongodb.net/database?retryWrites=true&w=majority",
@@ -63,20 +43,19 @@ Backend\config\default.json~~
     "FACEBOOK_APP_ID" : "",
     "FACEBOOK_APP_SECRET" : "",
     "FACEBOOK_CALLBACK_URL" : "http://localhost:8080/api/auth/facebook/callback",
-    "FRONTEND_LINK" : "exp://<LOCAL_IP>:19000",
+    "FRONTEND_LINK" : "exp+yasgba://<LOCAL_IP>:19000",
     "TOKEN_EXPIRY_DAYS" : 1,
     "MAX_DISTANCE_IN_METRES": 300
 }
 ```
-</strike>
 
-Backend\config\test.json
+### Backend\config\test.json
 Note: This is for running yarn test
 ```
 {}
 ```
 
-Frontend\app.config.json
+### Frontend\app.config.json
 ```
 module.exports = () => {
 	const config = {
@@ -109,27 +88,11 @@ module.exports = () => {
 	}
 };
 ```
-Frontend\config\Emulator.bat
+### Frontend\config\Emulator.bat
+Note: Optional. This is only for quickly opening the Emulator.
 ```
 cd /d C:\Users\%username%\AppData\Local\Android\sdk\emulator
 emulator @Pixel_4_API_30
-```
-
-<details>
-<summary>Obsolete Step</summary>
-
-Frontend\config\default.json
-```
-{
-    "TOKEN": "TOKEN",
-    "BACKEND_API": "http://10.0.2.2:8080/api",
-    "MAPBOX": "<MAPBOX_API_KEY>",
-    "MAX_DISTANCE_IN_METRES": 300
-}
-```
-Frontend\config\test.json
-```
-{}
 ```
 </details>
 
@@ -137,20 +100,79 @@ Frontend\config\test.json
 Ensure that the android emulator with expo installed is running already.
 Open up terminal in the application's root directory and run the following commands:
 
-## Frontend
+## Install all dependencies
+> Requires **Node.js 22.24.0** (see `.nvmrc` / `.node-version`; run `nvm use` first). Older Node 18 installs fail in current transitive dependencies (e.g. `tar` requires Node >=22, and `node-gyp` auto-install is incompatible).
 ```
-yarn frontend
+yarn install
 ```
 
-## Backend
+// TODO: 
+## Set up the database
+<details>
+
+### Get your own LTA DataMall API
+https://datamall.lta.gov.sg/content/datamall/en/request-for-api.html
+
+### Create a mongodb docker container with a replica set
+```
+docker run -p 27017:27017 --name mongodb -d mongodb/mongodb-community-server:latest --replSet replicaSet
+```
+
+### Install mongosh tool
+https://www.mongodb.com/docs/mongodb-shell/install/
+
+### Run the migration script from the backend folder
+```
+yarn generate && 
+yarn db &&
+yarn seed
+```
+
+### Go into mongosh and run some additional commands
+```
+db.BusStop.createIndex({ location: "2dsphere" });
+```
+
+</details>
+
+## Run Backend
 ```
 yarn backend
+```
+
+## Run Frontend
+### NOTE: Build and install development build first from the Frontend folder. Note that you also need an emulator running for the following command.
+```
+yarn build-development
+```
+or manually with the following command:
+```
+// Build
+npx react-native build-android
+
+// Install development build on android and run it
+npx expo run:android
+```
+
+## To start in Android simulator
+```
+# In frontend folder run the following command:
+adb reverse tcp:8080 tcp:8080 && expo start --dev-client
+
+or 
+
+yarn start
+```
+or this command from the root folder
+```
+yarn frontend
 ```
 
 ## To start in IOS simulator
 ```
 npx expo run:ios
 ```
+
 ---
 
 ## Testing
@@ -174,6 +196,11 @@ gradlew --stop
 ```
 ---
 
+# Building for app store (.aab)
+```
+npx react-native build-android [--mode=release]
+```
+
 # Deploying
 ```
 To be updated once the architecture has been set up
@@ -187,7 +214,7 @@ react-devtools
 
 # If error
 ```
-Uninstall react-native-elements and reinstalling them.
+Uninstall react-native-elements and reinstalling it.
 ```
 
 ## Notes
@@ -213,7 +240,7 @@ and save it as a batch file.
 - Clean code and set up unit tests
 
 ## Todo:
-- Change backend api hosting from heroku to AWS
+- Change backend api hosting from heroku to render.com [Done]
 - Bus Information page with First Bus, Last Bus and Bus Route 
   - Bus Route modal 
   - Information modal

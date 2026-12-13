@@ -2,6 +2,7 @@
 
 *\config
 .env*
+!Backend/.env.example
 
 # dependencies
 /node_modules
@@ -27,3 +28,4 @@ yarn-debug.log*
 yarn-error.log*
 Frontend/app.config.js
 .history
+emulator.log

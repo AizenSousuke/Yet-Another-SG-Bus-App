@@ -1,0 +1,18 @@
+// For saving in settings
+model BusStopSetting {
+    id     String @id @default(auto()) @map("_id") @db.ObjectId
+    userId String @db.ObjectId
+
+    busStop   BusStop @relation(fields: [busStopId], references: [id], onDelete: Cascade)
+    busStopId String  @db.ObjectId
+
+    // Services saved for the bus stop. If empty, show all bus services.
+    busStopServices BusStopService[]
+
+    settingSchemaGoingOut    SettingSchema? @relation("SettingsGoingOut", fields: [settingSchemaGoingOutId], references: [id])
+    settingSchemaGoingHome   SettingSchema? @relation("SettingsGoingHome", fields: [settingSchemaGoingHomeId], references: [id])
+    settingSchemaGoingOutId  String?        @db.ObjectId
+    settingSchemaGoingHomeId String?        @db.ObjectId
+
+    @@unique([busStopId, userId])
+}

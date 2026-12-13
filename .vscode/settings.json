@@ -3,5 +3,23 @@
     "jest.rootPath": ".",
     "yaml.schemas": {
         "https://json.schemastore.org/github-action.json": "file:///c%3A/Users/Accelerator/source/repos/mern-stack/.github/workflows/main.yml"
-    }
+    },
+    "CodeGPT.apiKey": "Ollama",
+    "dbcode.connections": [
+        {
+            "connectionId": "zc_aARW3jpSyZBN3EyS4u",
+            "name": "MongoDB",
+            "driver": "mongodb",
+            "connectionType": "host",
+            "driverOptions": {
+                "protocol": "mongodb://"
+            },
+            "host": "localhost",
+            "port": 27017,
+            "ssl": false,
+            "savePassword": "na",
+            "readOnly": false,
+            "connectionTimeout": 30
+        }
+    ]
 }

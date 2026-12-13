@@ -91,7 +91,7 @@ android {
         applicationId 'com.onemanstudio.yasgba'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
+        versionCode 8
         versionName "1.0.0"
 
         buildConfigField("boolean", "REACT_NATIVE_UNSTABLE_USE_RUNTIME_SCHEDULER_ALWAYS", (findProperty("reactNative.unstable_useRuntimeSchedulerAlways") ?: true).toString())
@@ -105,10 +105,17 @@ android {
         }
         release {
             if (project.hasProperty('MYAPP_UPLOAD_STORE_FILE')) {
+                println("MYAPP_UPLOAD_STORE_FILE = $MYAPP_UPLOAD_STORE_FILE")
+                println("MYAPP_UPLOAD_STORE_PASSWORD = $MYAPP_UPLOAD_STORE_PASSWORD")
+                println("MYAPP_UPLOAD_KEY_ALIAS = $MYAPP_UPLOAD_KEY_ALIAS")
+                println("MYAPP_UPLOAD_KEY_PASSWORD = $MYAPP_UPLOAD_KEY_PASSWORD")
+
                 storeFile file(MYAPP_UPLOAD_STORE_FILE)
                 storePassword MYAPP_UPLOAD_STORE_PASSWORD
                 keyAlias MYAPP_UPLOAD_KEY_ALIAS
                 keyPassword MYAPP_UPLOAD_KEY_PASSWORD
+            } else {
+                throw new GradleException("MYAPP_UPLOAD_STORE_FILE not defined!")
             }
         }
     }

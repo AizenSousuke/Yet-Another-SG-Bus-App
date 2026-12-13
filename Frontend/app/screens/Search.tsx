@@ -1,19 +1,26 @@
 import React, { useEffect, useState, useRef } from "react";
-import { FlatList, ToastAndroid } from "react-native";
+import {
+	FlatList,
+	ToastAndroid,
+	ActivityIndicator,
+	View,
+	Text,
+	ViewabilityConfig,
+} from "react-native";
 import { SearchBar } from "react-native-elements";
 import { SearchBusStop } from "../api/api";
 import BusStopListPureComponent from "../components/BusStopListPureComponent";
 
 const options = {
-	keys: ["BusStopCode", "RoadName"],
+	keys: ["busStopCode", "roadName"],
 	minMatchCharLength: 4,
 };
 
 const renderItem = ({ item }) => (
 	<BusStopListPureComponent
-		name={item.Description}
-		address={item.RoadName}
-		code={item.BusStopCode}
+		name={item.description}
+		address={item.roadName}
+		code={item.busStopCode}
 	/>
 );
 
@@ -22,27 +29,36 @@ const Search = () => {
 	const [busStops, setBusStops] = useState([]);
 	const searchLength = 1;
 	const limitResultsPerPage = 5;
+	const [loading, setLoading] = useState(false);
+	const [error, setError] = useState<string | null>(null);
 	const searchBarRef = useRef();
 
-	const searchForBusStops = () => {
-		console.log("Searching for bus stops");
+	const searchForBusStops = async () => {
 		// Search for bus stops
 		if (search.length >= searchLength) {
-			// Check if there's data in the db table
-			SearchBusStop(search)
-				.then(
-					(res) => {
-						ToastAndroid.show(res.msg, ToastAndroid.SHORT);
-						setBusStops(res.details);
-					},
-					(rej) => {
-						ToastAndroid.show("Search failed", ToastAndroid.SHORT);
-					}
-				)
-				.catch((error) => {
-					console.error(error);
-					ToastAndroid.show("Error in SearchBusStop: " + error, ToastAndroid.SHORT);
-				});
+			ToastAndroid.show("Searching", ToastAndroid.SHORT);
+			setLoading(true);
+			setError(null);
+
+			try {
+				const res = await SearchBusStop(search);
+				if (res?.msg) {
+					ToastAndroid.show(res.msg, ToastAndroid.SHORT);
+				}
+				setBusStops(res?.details ?? []);
+			} catch (err: any) {
+				console.error(err);
+				const message =
+					err?.message ?? "Search failed";
+				setError(message);
+				setBusStops([]);
+				ToastAndroid.show(
+					"Error in SearchBusStop: " + message,
+					ToastAndroid.SHORT
+				);
+			} finally {
+				setLoading(false);
+			}
 		} else {
 			ToastAndroid.show(
 				"Enter at least 1 character.",
@@ -51,7 +67,7 @@ const Search = () => {
 		}
 	};
 
-	const viewabilityConfig = {
+	const viewabilityConfig: ViewabilityConfig = {
 		minimumViewTime: 1000,
 	};
 
@@ -64,7 +80,6 @@ const Search = () => {
 
 	return (
 		<FlatList
-			windowSize={2}
 			ListHeaderComponent={
 				<SearchBar
 					placeholder={"Search for a bus stop"}
@@ -77,15 +92,36 @@ const Search = () => {
 					}}
 					value={search.toString()}
 					ref={searchBarRef}
+					style={{
+						paddingTop: 10,
+						paddingBottom: 10,
+					}}
 				/>
 			}
+			windowSize={5}
+			// For search bar
 			stickyHeaderIndices={[0]}
 			initialNumToRender={limitResultsPerPage}
 			maxToRenderPerBatch={limitResultsPerPage}
 			data={busStops}
 			renderItem={renderItem}
-			keyExtractor={(item) => item.BusStopCode}
+			keyExtractor={(item) => item.busStopCode}
 			viewabilityConfig={viewabilityConfig}
+			ListEmptyComponent={
+				loading ? (
+					<ActivityIndicator
+						animating={loading}
+						size={"large"}
+						style={{ padding: 10 }}
+					/>
+				) : error ? (
+					<Text style={{ textAlign: "center", padding: 10 }}>
+						{error}
+					</Text>
+				) : (
+					<View></View>
+				)
+			}
 		/>
 	);
 };

@@ -6,7 +6,7 @@ module.exports = {
 		// "node_modules/(?!(jest-)?react-native|react-clone-referenced-element|@react-native-community|expo(nent)?|@expo(nent)?/.*|react-navigation|@react-navigation/.*|@unimodules/.*|unimodules|sentry-expo|native-base|@sentry/.*)",
 		"node_modules/(?!((jest-)?react-native|@react-native(-community)?)|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|@unimodules/.*|unimodules|sentry-expo|native-base|react-native-svg)",
 	],
-	collectCoverage: true,
+	collectCoverage: false,
 	collectCoverageFrom: [
 		"**/*.{js,jsx}",
 		"!**/coverage/**",
@@ -16,5 +16,8 @@ module.exports = {
 	],
 	testEnvironment: "node",
 	testEnvironmentOptions: {},
-	setupFilesAfterEnv: ["@testing-library/jest-dom/extend-expect"],
+	setupFilesAfterEnv: [
+		"@testing-library/jest-dom/extend-expect",
+		"./__mocks__/@react-native-async-storage/async-storage.js",
+	],
 };

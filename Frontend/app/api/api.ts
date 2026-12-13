@@ -1,224 +1,257 @@
-import axios, { AxiosResponse } from "axios";
+import axios from "axios";
 import Constants from "expo-constants";
-const api = process.env.BACKEND_API ?? Constants.manifest?.extra?.BACKEND_API;
+import * as WebBrowser from "expo-web-browser";
+import * as SecureStore from "expo-secure-store";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { Direction } from "../classes/Enums";
+
+const api = process.env.BACKEND_API ?? Constants.expoConfig?.extra?.BACKEND_API;
+
+export const TOKEN_KEY = "TOKEN";
 
 /**
- * Data to be set for the requests
+ * Token storage: expo-secure-store is the primary store, with
+ * AsyncStorage under the same TOKEN_KEY as a fallback (and as the
+ * source for tokens saved by older versions before migration).
  */
-var data = {
-	withCredentials: true,
-	crossdomain: true,
+export const getStoredToken = async (): Promise<string | null> => {
+	try {
+		const token = await SecureStore.getItemAsync(TOKEN_KEY);
+		if (token) {
+			return token;
+		}
+	} catch {
+		// Fall through to the AsyncStorage fallback below.
+	}
+	try {
+		return await AsyncStorage.getItem(TOKEN_KEY);
+	} catch {
+		return null;
+	}
+};
+
+export const setStoredToken = async (token: string): Promise<void> => {
+	try {
+		await SecureStore.setItemAsync(TOKEN_KEY, token);
+		// Drop any legacy plaintext copy so it cannot go stale.
+		try {
+			await AsyncStorage.removeItem(TOKEN_KEY);
+		} catch {
+			// Best effort only; the secure-store value is authoritative.
+		}
+	} catch {
+		await AsyncStorage.setItem(TOKEN_KEY, token);
+	}
+};
+
+export const clearStoredToken = async (): Promise<void> => {
+	try {
+		await SecureStore.deleteItemAsync(TOKEN_KEY);
+	} catch {
+		// Best effort; also clear the fallback below.
+	}
+	try {
+		await AsyncStorage.removeItem(TOKEN_KEY);
+	} catch {
+		// Best effort; clearing must not mask the caller's flow.
+	}
+};
+
+const instance = axios.create({
+	baseURL: api,
+	timeout: 15000,
 	headers: {
 		Accept: "application/json",
 		"Content-Type": "application/json",
-		"X-Auth-Token": null,
-		"Access-Control-Allow-Origin": "*",
-		"Access-Control-Allow-Headers": "*",
 	},
+});
+
+let interceptorsRegistered = false;
+
+/**
+ * Registers the request interceptor exactly once (idempotent).
+ * The token is read from secure storage on every request; when
+ * there is no token the header is removed rather than left stale.
+ */
+export const SetInterceptorsForAxiosInstance = async (): Promise<void> => {
+	if (interceptorsRegistered) {
+		return;
+	}
+	interceptorsRegistered = true;
+	instance.interceptors.request.use(async (config) => {
+		const headers: any = config.headers ?? {};
+		config.headers = headers;
+		try {
+			const token = await getStoredToken();
+			if (token) {
+				if (typeof headers.set === "function") {
+					headers.set("x-auth-token", token);
+				} else {
+					headers["x-auth-token"] = token;
+				}
+			} else if (typeof headers.delete === "function") {
+				headers.delete("x-auth-token");
+			} else {
+				delete headers["x-auth-token"];
+			}
+		} catch {
+			// Never block a request on a storage read failure.
+		}
+		return config;
+	});
 };
 
-export const GetBusData = async (busNumber: string, busStopCode: string) => {
-	const response = await axios.get(
-		`${api}/busroutes/${busNumber}/${busStopCode}`
+// Errors from every function below reject (throw) so callers can
+// distinguish e.g. a 401 from a network failure; nothing is
+// swallowed into a { msg } / null / undefined result.
+
+export const GetBusRouteDataWithBusStopCode = async (busNumber: string, busStopCode: string) => {
+	const response = await instance.get(
+		`/busroutes/${encodeURIComponent(busNumber)}/${encodeURIComponent(busStopCode)}`
 	);
 	return response.data;
 };
 
 export const GetBusRouteData = async (busNumber: string) => {
-	const response = await axios.get(
-		`${api}/busroutes/${busNumber}`
+	const response = await instance.get(
+		`/busroutes/${encodeURIComponent(busNumber)}`
 	);
 	return response.data;
 };
 
-export const GetBusStopList = async () => {
-	const response = await axios.get(`${api}/busstops`, data);
+export const GetBusStop = async (code: string) => {
+	const response = await instance.get(`/busstops/${encodeURIComponent(code)}`);
 	return response.data;
 };
 
-export const GetBusStop = async (code: string) => {
-	const response = await axios.get(`${api}/busstops/${code}`, data);
+export const GetBusStopDetails = async (direction: string, code: string) => {
+	const response = await instance.get(
+		`/settings/busstop/details/${encodeURIComponent(direction)}/${encodeURIComponent(code)}`
+	);
 	return response.data;
 };
 
 export const GetBusStopByCode = async (code: string) => {
-	const response = await axios.get(`${api}/busstops?code=${code}`, data);
+	const response = await instance.get(`/busstops`, {
+		params: { code },
+	});
 	return response.data;
 };
 
 export const GetNearbyBusStop = async (
 	longitude: number,
 	latitude: number,
-	maxDistance = process.env.MAX_DISTANCE_IN_METRES ?? Constants.manifest?.extra?.MAX_DISTANCE_IN_METRES ?? 100
+	maxDistance = process.env.MAX_DISTANCE_IN_METRES ?? Constants.expoConfig?.extra?.MAX_DISTANCE_IN_METRES ?? 100
 ) => {
 	if (!longitude || !latitude) {
-		console.error("Latitude or longitude not provided");
-		return {
-			msg: "Please provide a longitude and latitude in the JSON body",
-		};
+		throw new Error("Please provide a longitude and latitude in the JSON body");
 	}
-	const response = await axios
-		.get(
-			`${api}/busstops/nearest?longitude=${longitude}&latitude=${latitude}&maxDistance=${maxDistance}`
-		)
-		.catch((error) => {
-			console.error("Error in API: " + error);
-			return { msg: error };
-		});
-	// console.log("Nearest bus stop: " + JSON.stringify(response.data));
+	const response = await instance.get(`/busstops/nearest`, {
+		params: { longitude, latitude, maxDistance },
+	});
 	return response.data;
 };
 
 export const SearchBusStop = async (term: string) => {
-	const response = await axios
-		.get(`${api}/busstops/search?term=${term}`, data)
-		.catch((error) => {
-			console.error("Error in API: " + error);
-			return null;
-		});
+	const response = await instance.get(`/busstops/search`, {
+		params: { term },
+	});
 	return response.data;
 };
 
-export const GetBus = async (number: string) => {
-	const response = await axios.get(`${api}/bus?number=${number}`);
+/**
+ * The optional token argument is kept for caller compatibility.
+ * The request interceptor is the source of truth for the
+ * x-auth-token header (read from secure storage per request),
+ * so the argument is not sent manually here.
+ */
+export const GetSettings = async (token?: string | null) => {
+	void token;
+	const response = await instance.get(`/settings`);
 	return response.data;
 };
 
-export const GetSettings = async (token: null) => {
-	console.log("Token is: " + token);
-	data.headers["X-Auth-Token"] = token;
-	console.log("Api is: " + api);
-	return await axios
-		.get(`${api}/settings`, data)
-		.then((res) => {
-			console.log(JSON.stringify(res));
-			return res.data;
-		})
-		.catch((error) => {
-			console.error("Error in API: " + error);
-			return { msg: error.message };
-		});
+export const AddCodeToSettings = async (token: string | null, code: string, GoingOut = true) => {
+	// token kept for caller compatibility; see GetSettings note.
+	void token;
+	const response = await instance.put(`/settings/update`, { code, GoingOut });
+	return response.data;
 };
 
-export const SaveSettings = async (token: null, code: string, GoingOut = true) => {
-	try {
-		if (!token) {
-			console.error("No token provided");
-			return null;
-		}
-
-		console.log("Token in SaveSettings is: " + token);
-		data.headers["X-Auth-Token"] = token;
-		console.log("X-Auth-Token in data is: " + JSON.stringify(data));
-		const prevSettings = await axios
-			.get(`${api}/settings`, data)
-			.then((response) => {
-				// If there is a setting
-				if (response.data?.settings) {
-					console.log(
-						"Settings found: " +
-							JSON.stringify(response.data?.settings)
-					);
-					return response.data.settings.Settings;
-				} else {
-					console.log("No settings. Creating new ones.");
-					return { GoingOut: [], GoingHome: [] };
-				}
-			})
-			.catch((error) => {
-				console.warn("Error in API. Defaulting value: " + error);
-				return { GoingOut: [], GoingHome: [] };
-			});
-
-		console.log("prevSettings: " + JSON.stringify(prevSettings));
-		console.log("Token is still: " + data.headers["X-Auth-Token"]);
-
-		if (GoingOut) {
-			const newSettings = Object.assign({}, prevSettings, {
-				GoingOut: [
-					...prevSettings.GoingOut.filter((c: string) => c !== code),
-					code,
-				],
-			});
-
-			data.body = {
-				settings: newSettings,
-			};
-			console.log("New data: " + JSON.stringify(data));
-			return await axios
-				.put(`${api}/settings`, data.body, data)
-				.then((res) => {
-					return res.data;
-				})
-				.catch((error) => console.error("Error in API: " + error));
-		} else {
-			const newSettings = Object.assign({}, prevSettings, {
-				GoingHome: [
-					...prevSettings.GoingHome.filter((c) => c !== code),
-					code,
-				],
-			});
-
-			data.body = {
-				settings: newSettings,
-			};
-			console.log("New data: " + JSON.stringify(data));
-			return await axios
-				.put(`${api}/settings`, data.body, data)
-				.then((res) => {
-					return res.data;
-				})
-				.catch((error) => console.error("Error in API: " + error));
-		}
-	} catch (error) {
-		console.error(error);
-	}
-};
-
-export const RemoveCodeFromSettings = async (token: null, code: string, GoingOut = true) => {
-	try {
-		if (!token) {
-			console.error("No token provided");
-			return null;
-		}
-
-		console.log("Token in RemoveCodeFromSettings is: " + token);
-		data.headers["X-Auth-Token"] = token;
-		return await axios
-			.put(
-				`${api}/settings/update`,
-				{ code: code, GoingOut: GoingOut },
-				data
-			)
-			.then((res) => {
-				return res.data;
-			})
-			.catch((error) => {
-				console.error("Error in API: " + error);
-			});
-	} catch (error) {
-		console.error(error);
-	}
+export const RemoveCodeFromSettings = async (token: string | null, code: string, GoingOut = true) => {
+	// token kept for caller compatibility; see GetSettings note.
+	void token;
+	const response = await instance.put(`/settings/remove`, { code, GoingOut });
+	return response.data;
 };
 
 export const SignIn = async () => {
-	const result = await axios.get(`${api}/auth/facebook`, data);
-	return result.data;
+	const fblogin = await WebBrowser.openBrowserAsync(`${api}/auth/facebook`);
+	return fblogin;
+};
+
+export const TrackBusAtBusStop = async (direction: Direction | string, code: string, serviceNo: string) => {
+	const response = await instance.post(`/settings/update/direction/code/track`, {
+		direction,
+		code,
+		serviceNo,
+	});
+	return response.data;
+};
+
+export const UntrackBusAtBusStop = async (direction: Direction | string, code: string, serviceNo: string) => {
+	const response = await instance.post(`/settings/update/direction/code/untrack`, {
+		direction,
+		code,
+		serviceNo,
+	});
+	return response.data;
 };
 
 export const LogOut = async () => {
-	const result = await axios.get(`${api}/auth/logout`, data);
-	// bool
+	try {
+		const result = await instance.get(`/auth/logout`);
+		// returns true if logged out successfully
+		return result.data;
+	} finally {
+		await clearStoredToken();
+	}
+};
+
+/**
+ * The optional token argument is kept for caller compatibility:
+ * when no token is provided the token is reported expired
+ * (fail-closed) without making a request, and otherwise the
+ * request relies on the interceptor-supplied header rather
+ * than on any shared/mutable header state.
+ */
+export const CheckTokenExpiry = async (token?: string | null) => {
+	if (!token) {
+		return { msg: "Token was not provided.", expired: true };
+	}
+	const result = await instance.get(`/auth/checkTokenExpiry`);
 	return result.data;
 };
 
-export const CheckTokenExpiry = async (token: null) => {
-	console.log("Checking token expiry:" + token);
-	data.headers["X-Auth-Token"] = token;
-	if (!token) {
-		console.log("Default token has expired");
-		return { msg: "Token was not provided.", expired: true };
-	}
-	const result = await axios.get(`${api}/auth/checkTokenExpiry`, data);
-	return result.data;
+export default {
+	GetBusRouteDataWithBusStopCode,
+	GetBusRouteData,
+	GetBusStop,
+	GetBusStopDetails,
+	GetBusStopByCode,
+	GetNearbyBusStop,
+	SearchBusStop,
+	GetSettings,
+	AddCodeToSettings,
+	RemoveCodeFromSettings,
+	SignIn,
+	TrackBusAtBusStop,
+	UntrackBusAtBusStop,
+	LogOut,
+	CheckTokenExpiry,
+	SetInterceptorsForAxiosInstance,
+	TOKEN_KEY,
+	getStoredToken,
+	setStoredToken,
+	clearStoredToken,
 };
