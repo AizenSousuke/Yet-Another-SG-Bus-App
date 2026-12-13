@@ -1,10 +1,11 @@
 /**
  * Prisma seed: refresh BusStop/BusService/BusRoute reference data from the
- * LTA DataMall API.
+ * LTA DataMall API (via util/ltaClient fetchAll* paginators).
  *
  * Prerequisites: MongoDB replica set running (transactions require one),
  * DATABASE_URL set (Backend/.env), `yarn db` pushed the schema, and the
- * LTA API key available via LTADataMallAPI env var or Backend/config.
+ * LTA API key available via LTA_API_KEY/LTADataMallAPI env var or
+ * Backend/config (ltaClient resolves it lazily per request).
  *
  * Design: fetch + validate EVERYTHING before the first write, then load in
  * 1,000-row chunks. There is deliberately no outer $transaction: MongoDB
@@ -16,10 +17,10 @@
 import "dotenv/config";
 import prisma, { disconnectPrisma } from "../classes/PrismaSingleton";
 import {
-	getPromisesForAllBusServicesFromLTADataMallAPI,
-	getPromisesForAllBusStopsFromLTADataMallAPI,
-} from "../routes/api/admin";
-import { getPromisesForAllBusRoutesFromLTADataMallAPI } from "../routes/api/busroutes";
+	fetchAllBusRoutes,
+	fetchAllBusServices,
+	fetchAllBusStops,
+} from "../util/ltaClient";
 
 const CHUNK_SIZE = 1000;
 
@@ -71,9 +72,9 @@ async function ensureGeoIndex() {
 
 async function main() {
 	console.log("Fetching LTA DataMall reference data...");
-	const { arrayOfBusStops } = await getPromisesForAllBusStopsFromLTADataMallAPI(null);
-	const { arrayOfBusServices } = await getPromisesForAllBusServicesFromLTADataMallAPI(null);
-	const { arrayOfBusRoutes } = await getPromisesForAllBusRoutesFromLTADataMallAPI(null);
+	const arrayOfBusStops = await fetchAllBusStops();
+	const arrayOfBusServices = await fetchAllBusServices();
+	const arrayOfBusRoutes = await fetchAllBusRoutes();
 
 	// Transform + validate before any writes.
 	const busStopsData = arrayOfBusStops

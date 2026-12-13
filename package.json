@@ -5,20 +5,20 @@
 	"version": "1.0.0",
 	"main": "\\backend\\server.js",
 	"scripts": {
-		"start": "concurrently \"cd backend && npx cross-env NODE_ENV=development nodemon server.js\" \"cd frontend && yarn start\"",
-		"backend": "concurrently \"cd backend && yarn nodemon server.js\"",
-		"frontend": "adb reverse tcp:8080 tcp:8080 && cd frontend && yarn start",
-		"frontend-production": "adb reverse tcp:8080 tcp:8080 && cd frontend && yarn production",
-		"emulator": "cd frontend/config && Emulator.bat",
-		"testbackend": "cd backend && yarn test",
-		"testfrontend": "cd frontend && yarn test",
-		"test": "concurrently \"cd backend && yarn test\" \"cd frontend && yarn test\"",
-		"postinstall": "concurrently \"cd frontend && yarn install\" \"cd Backend && yarn install\""
+		"start": "concurrently \"cd Backend && npx cross-env NODE_ENV=development nodemon server.js\" \"cd Frontend && yarn start\"",
+		"backend": "concurrently \"cd Backend && yarn nodemon server.js\"",
+		"frontend": "adb reverse tcp:8080 tcp:8080 && cd Frontend && yarn start",
+		"frontend-production": "adb reverse tcp:8080 tcp:8080 && cd Frontend && yarn production",
+		"emulator": "cd Frontend/config && Emulator.bat",
+		"testbackend": "cd Backend && yarn test",
+		"testfrontend": "cd Frontend && yarn test",
+		"test": "concurrently \"cd Backend && yarn test\" \"cd Frontend && yarn test\"",
+		"postinstall": "concurrently \"cd Frontend && yarn install\" \"cd Backend && yarn install\""
 	},
 	"devDependencies": {
 		"concurrently": "^6.4.0"
 	},
 	"engines": {
-		"node": "18.18"
+		"node": ">=22 <23"
 	}
 }
