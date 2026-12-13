@@ -3,7 +3,7 @@ import { Pressable, Text, ToastAndroid, View } from "react-native";
 import Collapsible from "react-native-collapsible";
 import { Icon, ListItem, Overlay } from "react-native-elements";
 import AppStyles from "../../assets/css/AppStyles";
-import { AddCodeToSettings, GetBusStop } from "../api/api";
+import { AddCodeToSettings, GetBusStopArrivals } from "../api/api";
 import AuthConsumer from "../context/AuthContext";
 import BusStop from "./BusStop";
 import SettingsConsumer from "../context/SettingsContext";
@@ -42,7 +42,7 @@ export default class BusStopListPureComponent extends PureComponent<
 	}
 
 	getBusStopData() {
-		GetBusStop(this.props.code)
+		GetBusStopArrivals(this.props.code)
 			.then((res) => {
 				this.setState(
 					(prevState) => {

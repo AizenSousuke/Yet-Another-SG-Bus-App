@@ -1,102 +1,124 @@
-import request from "supertest";
-import express from "express"; 
-import authRouter from "./auth";
-import { MongoMemoryServer } from "mongodb-memory-server";
-import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
 
-// Initialize express app
-const app = express();
-app.use(express.json()); // For parsing application/json
-app.use("/api/auth", authRouter); // Mount the auth router
+// G15: migrated from the stale Mongoose-era suite (undefined UserModel)
+// to the Jest global-setup DB + real server.ts. Covers the current
+// auth surface used by the redesign: signin (generic 401), GET /,
+// checkTokenExpiry, POST /auth/logout revocation and
+// POST /auth/token/refresh rotation.
 
-let mongoServer;
+jest.setTimeout(60_000);
+
+const request = require("supertest");
+
+let app: any;
+let prisma: any;
+
+const EMAIL = "auth-test@example.com";
+
+async function cleanup() {
+	await prisma.user.deleteMany({ where: { email: EMAIL } });
+}
 
 beforeAll(async () => {
-    mongoServer = await MongoMemoryServer.create();
-    const uri = mongoServer.getUri();
-    await mongoose.connect(uri, {});
+	({ default: prisma } = await import("../../classes/PrismaSingleton"));
+	app = require("../../server.ts");
+	await cleanup();
+	await prisma.user.create({
+		data: {
+			name: "Auth Test",
+			email: EMAIL,
+			socialId: "auth-test-social",
+			// Distinct non-null token: MongoDB unique indexes are not
+			// sparse, so parallel suites must not both omit token.
+			token: "auth-test-initial-token",
+			tokenExpiryDate: new Date(Date.now() + 60 * 60 * 1000),
+			password: await bcrypt.hash("password123", 10),
+		},
+	});
 });
 
 afterAll(async () => {
-    await mongoose.disconnect();
-    await mongoServer.stop();
+	await cleanup();
 });
 
+async function signin() {
+	const res = await request(app)
+		.post("/api/auth/signin")
+		.send({ Email: EMAIL, Password: "password123" });
+	expect(res.status).toBe(200);
+	expect(res.body.token).toBeTruthy();
+	return res.body.token as string;
+}
+
 describe("Auth API", () => {
-    let testUser;
+	it("POST /signin returns generic 401 for a wrong password", async () => {
+		const res = await request(app)
+			.post("/api/auth/signin")
+			.send({ Email: EMAIL, Password: "wrongpassword" });
 
-    beforeEach(async () => {
-        // Seed a user for testing
-        testUser = new UserModel({
-            Email: "testuser@example.com",
-            Password: await bcrypt.hash("password123", 10),
-            UserId: new mongoose.Types.ObjectId(),
-            IsAdmin: false,
-        });
-        await testUser.save();
-    });
+		expect(res.status).toBe(401);
+		expect(res.body.msg).toBe("Invalid credentials");
+	});
 
-    afterEach(async () => {
-        await UserModel.deleteMany();
-    });
+	it("POST /signin returns a token on successful login", async () => {
+		await signin();
+	});
 
-    it("POST /signin - should return 400 if invalid credentials", async () => {
-        const res = await request(app)
-            .post("/api/auth/signin")
-            .send({ Email: "testuser@example.com", Password: "wrongpassword" });
+	it("GET / returns the authenticated user (allowlisted fields)", async () => {
+		const token = await signin();
 
-        expect(res.statusCode).toEqual(400);
-        expect(res.body.msg).toEqual("Invalid Password");
-    });
+		const res = await request(app)
+			.get("/api/auth/")
+			.set("x-auth-token", token);
 
-    it("POST /signin - should return a token on successful login", async () => {
-        const res = await request(app)
-            .post("/api/auth/signin")
-            .send({ Email: "testuser@example.com", Password: "password123" });
+		expect(res.status).toBe(200);
+		expect(res.body.msg.email).toBe(EMAIL);
+		expect(res.body.msg.password).toBeUndefined();
+		expect(res.body.msg.token).toBeUndefined();
+	});
 
-        expect(res.statusCode).toEqual(200);
-        expect(res.body.token).toBeDefined();
-    });
+	it("GET /checkTokenExpiry reports an expired token", async () => {
+		const token = await signin();
+		await prisma.user.update({
+			where: { email: EMAIL },
+			data: { tokenExpiryDate: new Date(Date.now() - 3600000) },
+		});
 
-    it("GET / - should return the user if authenticated", async () => {
-        const response = await request(app)
-            .post("/api/auth/signin")
-            .send({ Email: "testuser@example.com", Password: "password123" });
+		const res = await request(app)
+			.get("/api/auth/checkTokenExpiry")
+			.set("x-auth-token", token);
 
-        expect(response.statusCode).toEqual(200);
-        expect(response.body.token).toBeDefined();
+		expect(res.status).toBe(200);
+		expect(res.body.expired).toBe(true);
+	});
 
-        const token = response.body.token;
+	it("POST /auth/token/refresh rotates and invalidates the old token", async () => {
+		const token = await signin();
 
-        const res = await request(app)
-            .get("/api/auth/")
-            .set("x-auth-token", token);
+		const refreshed = await request(app)
+			.post("/api/auth/token/refresh")
+			.set("x-auth-token", token);
+		expect(refreshed.status).toBe(200);
+		expect(refreshed.body.token).toBeTruthy();
+		expect(refreshed.body.token).not.toBe(token);
 
-        expect(res.statusCode).toEqual(200);
-        expect(res.body.msg.Email).toEqual(testUser.Email);
-    });
+		const oldRes = await request(app)
+			.get("/api/auth/")
+			.set("x-auth-token", token);
+		expect(oldRes.status).toBe(401);
+	});
 
-    it("GET /checkTokenExpiry - should return expired status", async () => {
-        const response = await request(app)
-            .post("/api/auth/signin")
-            .send({ Email: "testuser@example.com", Password: "password123" });
+	it("POST /auth/logout revokes the DB token", async () => {
+		const token = await signin();
 
-        expect(response.statusCode).toEqual(200);
-        expect(response.body.token).toBeDefined();
+		const out = await request(app)
+			.post("/api/auth/logout")
+			.set("x-auth-token", token);
+		expect(out.status).toBe(200);
 
-        const token = response.body.token;
-
-        await UserModel.updateOne(
-            { Email: testUser.Email },
-            { Token: token, TokenExpiryDate: new Date(Date.now() - 3600000) }
-        );
-
-        const res = await request(app)
-            .get("/api/auth/checkTokenExpiry")
-            .set("x-auth-token", token);
-
-        expect(res.statusCode).toEqual(200);
-        expect(res.body.expired).toBe(true);
-    });
+		const after = await request(app)
+			.get("/api/auth/")
+			.set("x-auth-token", token);
+		expect(after.status).toBe(401);
+	});
 });

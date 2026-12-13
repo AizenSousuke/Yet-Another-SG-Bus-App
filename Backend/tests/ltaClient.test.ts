@@ -3,6 +3,7 @@ import {
 	fetchAllPlannedBusRoutes,
 	getBusArrivals,
 	isLtaMisconfiguredError,
+	ltaCircuitBreaker,
 } from "../util/ltaClient";
 import {
 	countPlannedBusRoutesByEffectiveDate,
@@ -92,6 +93,7 @@ const arrivalFixture: any = {
 
 beforeEach(() => {
 	mockedGet.mockReset();
+	ltaCircuitBreaker.reset();
 	process.env.LTA_API_KEY = "test-account-key-not-real";
 	process.env.LTADataMallAPI = "";
 });
@@ -174,6 +176,44 @@ describe("getBusArrivals v3 fixture", () => {
 		});
 		expect(isLtaMisconfiguredError(caught)).toBe(true);
 		expect(mockedGet).not.toHaveBeenCalled();
+	});
+});
+
+describe("LTA circuit breaker (G17)", () => {
+	it("opens after 5 failing logical calls and fails fast as 502 upstream_unavailable without calling upstream", async () => {
+		mockedGet.mockRejectedValue(new Error("network boom"));
+
+		for (let i = 0; i < 5; i += 1) {
+			let caught: any;
+			try {
+				await getBusArrivals(`0700${i}`, "15");
+			} catch (error) {
+				caught = error;
+			}
+			expect(caught).toMatchObject({
+				status: 502,
+				message: "Upstream unavailable",
+			});
+		}
+		expect(ltaCircuitBreaker.getState()).toBe("open");
+
+		// 5 logical calls x (initial attempt + 1 retry) = 10 upstream calls.
+		const callsWhenOpen = mockedGet.mock.calls.length;
+		expect(callsWhenOpen).toBe(10);
+
+		let caught: any;
+		try {
+			await getBusArrivals("07999", "15");
+		} catch (error) {
+			caught = error;
+		}
+		expect(caught).toMatchObject({
+			status: 502,
+			code: "upstream_unavailable",
+			message: "Upstream unavailable",
+		});
+		// Fail-fast: no further upstream call was made.
+		expect(mockedGet.mock.calls.length).toBe(callsWhenOpen);
 	});
 });
 

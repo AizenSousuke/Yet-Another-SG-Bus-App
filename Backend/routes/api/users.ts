@@ -149,38 +149,8 @@ router.post(
 	}
 );
 
-router.delete("/", authMiddleware, async (req: any, res) => {
-	try {
-		const email = req.query.email;
-
-		if (!email || typeof email !== "string") {
-			return res.status(400).json({ msg: "Invalid email address" });
-		}
-
-		if (!req.user.isAdmin && req.user.email !== email) {
-			return res
-				.status(403)
-				.json({ msg: "You must be an admin to do this" });
-		}
-
-		let user = await prisma.user.findFirst({ where: { email: email } });
-
-		if (!user) {
-			return res.status(404).json({ msg: "User not found" });
-		}
-
-		const deletedUser = await prisma.user.delete({
-			where: {
-				id: user.id
-			}
-		});
-
-		return res
-			.status(200)
-			.json({ msg: `Removed user with email: ${deletedUser.email}` });
-	} catch (error) {
-		return res.status(500).json({ msg: "Server error" });
-	}
-});
+// G15: DELETE / (formerly DELETE /?email=) was removed. Self-service
+// account deletion is now DELETE /api/me (routes/api/me.ts), which always
+// targets the authenticated user; there is no admin delete-by-email route.
 
 export default router;

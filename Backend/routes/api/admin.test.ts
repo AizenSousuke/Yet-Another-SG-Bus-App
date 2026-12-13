@@ -1,86 +1,125 @@
-import { MongoMemoryServer } from "mongodb-memory-server";
-import { createTestAppWithRoutes, RouteConfig, setupMongoTestDB, teardownMongoTestDB } from "../../util/TestUtility"
-import adminRouter from "../api/admin";
-import request from "supertest";
-import { Express } from "express";
-import Auth from "../../middleware/auth";
-import User from "../../models/User";
+import bcrypt from "bcryptjs";
 
-var routers: RouteConfig[] = [{ path: "/api/admin", router: adminRouter }]
+// G15: migrated from the stale Mongoose-mock suite to the Jest
+// global-setup DB + real server.ts. The old set-admin-by-email PATCH
+// was replaced by PATCH /api/admin/users/:id (keeps
+// validation-before-gate and P2025 -> 404 semantics from G3).
 
-let app: Express;
-let mongoMemoryServer: MongoMemoryServer;
+jest.setTimeout(60_000);
+
+const request = require("supertest");
+
+let app: any;
+let prisma: any;
+
+const ADMIN_EMAIL = "admin-test-admin@example.com";
+const USER_EMAIL = "admin-test-target@example.com";
+const EMAILS = [ADMIN_EMAIL, USER_EMAIL];
+const future = () => new Date(Date.now() + 60 * 60 * 1000);
+
+async function cleanup() {
+	await prisma.user.deleteMany({ where: { email: { in: EMAILS } } });
+}
+
+let admin: any;
+let target: any;
 
 beforeAll(async () => {
-    app = createTestAppWithRoutes(routers);
-    mongoMemoryServer = await setupMongoTestDB();
-})
+	({ default: prisma } = await import("../../classes/PrismaSingleton"));
+	app = require("../../server.ts");
+	await cleanup();
+
+	admin = await prisma.user.create({
+		data: {
+			name: "Admin Test",
+			email: ADMIN_EMAIL,
+			socialId: "admin-test-admin-social",
+			password: await bcrypt.hash("password123", 10),
+			isAdmin: true,
+			token: "admin-test-admin-token",
+			tokenExpiryDate: future(),
+		},
+	});
+	target = await prisma.user.create({
+		data: {
+			name: "Target User",
+			email: USER_EMAIL,
+			socialId: "admin-test-target-social",
+			password: await bcrypt.hash("password123", 10),
+			isAdmin: false,
+			token: "admin-test-target-token",
+			tokenExpiryDate: future(),
+		},
+	});
+});
 
 afterAll(async () => {
-    await teardownMongoTestDB(mongoMemoryServer);
-})
+	await cleanup();
+});
 
-jest.mock('../../middleware/auth');
-jest.mock("../../models/User.ts");
+describe("Admin API", () => {
+	it("GET / returns 200 for an admin", async () => {
+		const res = await request(app)
+			.get("/api/admin")
+			.set("x-auth-token", admin.token);
+		expect(res.status).toBe(200);
+	});
 
-describe("Admin", () => {
-    beforeEach(() => {
-        // Clear all instances and calls to constructor and all methods:
-        jest.clearAllMocks();
-    })
+	it("validation runs before the admin gate (400 beats 403)", async () => {
+		const res = await request(app)
+			.patch(`/api/admin/users/${target.id}`)
+			.set("x-auth-token", target.token)
+			.send({ IsAdmin: "not-a-boolean-value-xyz" });
+		expect(res.status).toBe(400);
+	});
 
-    it("should get admin / method", async () => {
-        (Auth as jest.Mock).mockImplementation((req, res, next) => {
-            next();
-        });
+	it("PATCH /users/:id forbids a non-admin with a valid body (403)", async () => {
+		const res = await request(app)
+			.patch(`/api/admin/users/${target.id}`)
+			.set("x-auth-token", target.token)
+			.send({ IsAdmin: true });
+		expect(res.status).toBe(403);
+		expect(res.body.msg).toBe("You must be an admin to do this");
+	});
 
-        const response = await request(app)
-            .get("/api/admin");
+	it("PATCH /users/:id sets admin for an admin caller (200)", async () => {
+		const res = await request(app)
+			.patch(`/api/admin/users/${target.id}`)
+			.set("x-auth-token", admin.token)
+			.send({ IsAdmin: true });
+		expect(res.status).toBe(200);
+		expect(res.body.msg).toBe("Successfully set admin to true");
+		expect(res.body.user.isAdmin).toBe(true);
+		expect(res.body.user.password).toBeUndefined();
+		expect(res.body.user.token).toBeUndefined();
 
-        expect(response.status).toBe(200);
-    })
+		const stored = await prisma.user.findUnique({ where: { id: target.id } });
+		expect(stored?.isAdmin).toBe(true);
+	});
 
-    it("should not be able to set admin because user is not admin", async () => {
-        // Mocking req.user to not be an admin
-        (Auth as jest.Mock).mockImplementation((req, res, next) => {
-            req.user = { Id: '1', Email: 'test@test.com', IsAdmin: false };
-            next();
-        });
+	it("PATCH /users/:id also patches profile fields", async () => {
+		const res = await request(app)
+			.patch(`/api/admin/users/${target.id}`)
+			.set("x-auth-token", admin.token)
+			.send({ Name: "Renamed User" });
+		expect(res.status).toBe(200);
+		expect(res.body.user.name).toBe("Renamed User");
+	});
 
-        const response = await request(app)
-            .patch("/api/admin/setAdmin")
-            .send({
-                Email: "test@test.com",
-                IsAdmin: true
-            });
+	it("PATCH /users/:id maps an unknown id (P2025) to 404", async () => {
+		const res = await request(app)
+			.patch("/api/admin/users/64b64c2f4f1a2b3c4d5e6f70")
+			.set("x-auth-token", admin.token)
+			.send({ IsAdmin: true });
+		expect(res.status).toBe(404);
+		expect(res.body.msg).toBe("No user found");
+	});
 
-        expect(response.status).toBe(403);
-        expect(response.body.msg).toBe("You must be an admin to do this");
-    })
-
-    it("should be able to set admin because user is admin", async () => {
-        // Mocking req.user to be an admin
-        (Auth as jest.Mock).mockImplementation((req, res, next) => {
-            req.user = { Id: '1', Email: 'test@test.com', IsAdmin: true };
-            next();
-        });
-        User.findOneAndUpdate.mockImplementation((query) => {
-            return {
-                select: jest.fn().mockReturnValue({
-                    _id: '1',
-                    Email: "default@test.com",
-                    IsAdmin: false,
-                }),
-            };
-        });
-
-        const response = await request(app)
-            .patch("/api/admin/setAdmin")
-            .send({
-                Email: "test@test.com",
-                IsAdmin: true
-            });
-
-        expect(response.status).toBe(200);
-    })
-})
+	it("the former set-admin route is gone (404)", async () => {
+		const res = await request(app)
+			.patch("/api/admin/setAdmin")
+			.set("x-auth-token", admin.token)
+			.send({ Email: USER_EMAIL, IsAdmin: true });
+		expect(res.status).toBe(404);
+	});
+});

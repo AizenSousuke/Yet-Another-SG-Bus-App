@@ -497,8 +497,53 @@ Implemented and verified in the `dev-nik/ai/fixing` worktree (see `./prisma/seed
 - **`tsc --noEmit`: 11 baseline errors → 10** (zero new; the `auth.ts` missing-`User`-export error fixed
   by proper client generation; remaining 10 are pre-existing stale test files).
 
+## 13. G15 REST redesign note (2026-12-13, Sprint 2 breaking)
+
+New mounts in `Backend/server.ts` (the §3.2 table above predates this and is
+kept as the pre-G15 snapshot): `GET|PUT /api/me/settings`,
+`POST /api/me/settings/bus-stops`, `DELETE /api/me/settings/bus-stops/:code`,
+`POST /api/me/settings/tracked-services`,
+`DELETE /api/me/settings/tracked-services/:serviceNo?code=&direction=`,
+`DELETE /api/me`, `GET /api/bus-stops/:code/tracked-services?direction=goingOut|goingHome`,
+`GET /api/bus-stops/:code/arrivals?serviceNo=`, `POST /api/auth/token/refresh`,
+`PATCH /api/admin/users/:id`. Moved handlers live in `routes/api/me.ts` and
+`routes/api/bus-stops.ts`; `direction` is `goingOut|goingHome` on the wire
+(legacy `GoingOut|GoingHome`/boolean input still accepted server-side).
+Removed in the same change: the whole settings mount, the busstops `:code`
+arrivals proxy, the bus details router, the set-admin-by-email PATCH, and
+delete-user-by-email. Unchanged: busroutes/busservices, busstops `?code=`/
+search/nearest/create, users register/list, auth signin/Facebook/exchange.
+Token refresh is minimal rotation on the current DB-token model (new token
+overwrites `User.token`); the full G14 rotating-refresh design still waits
+on Sprint 1. FE calls in `app/api/api.ts` (+ callers, `__mocks__/api.ts`)
+were migrated in the same diff; function names were kept, two gained
+canonical aliases (`GetBusStopArrivals`, `GetTrackedServices`) now used by
+`BusStopSaved`/`BusStopListPureComponent`.
+
 **Newly flagged (not fixed, pre-existing):** `User.socialId` and `User.token` are optional-but-`@unique`;
 MongoDB unique indexes are non-sparse, so **only one user document may omit either field** — the second
 such user fails with P2002 (caught by the integration test). Production user creation should always set
 both, or the schema needs a sparse-index workaround. Stage 2 (separate change): business-key `@@unique`s
 (`BusService`, `BusRoute`) + upsert-based seeding to preserve user settings, fetcher extraction.
+
+## 14. Implementation note (2026-12-13) — G17 platform (Backend only, uncommitted in s2g17 worktree)
+
+- **Express 4 → 5** (`Backend/package.json`: `express ^5.1.0`, locked 5.3.0; `@types/express ^5.0.0`):
+  no wildcard (`*name`) or optional-param (`:id?`) routes exist in this codebase (grep-verified; all
+  routes are literals or required `:param`), so no path-to-regexp v8 route fixes were needed.
+  Express 5's changed default query parser (`simple`) is pinned back to `extended` in `server.ts`
+  for byte-identical Express 4 query behavior. No `req.query`/`req.params` assignments exist.
+- **compression** (`^1.8.0` + `@types/compression`): mounted in `server.ts` right after
+  `express.json()`, before all routers. G11 pagination is not on this base, so the
+  post-pagination ordering from `CLEANUP_TASK.md` G17 is noted as a deviation; compression is
+  response-side and unaffected by list pagination.
+- **LTA circuit breaker** (`Backend/util/circuitBreaker.ts`, hand-rolled — no new dependency):
+  `CircuitBreaker` (closed/open/half-open, consecutive-failure threshold, reset timeout, single
+  half-open probe, injectable clock) wraps the LTA calls in `util/ltaClient.ts` via the shared
+  `ltaCircuitBreaker` (threshold 5, reset 30s). Missing-key misconfiguration is asserted before
+  `exec()` so it never trips or is masked by the breaker; fail-fast errors map to the existing
+  L2 shape (`502` + `upstream_unavailable`, generic message, stale-cache fallback preserved).
+  DB/Prisma calls are not wrapped. Tests: `tests/circuitBreaker.test.ts` (6) + breaker case in
+  `tests/ltaClient.test.ts`.
+- **Out of scope (separate efforts, unchanged):** Node/Expo upgrades — pins already moved past
+  Node 18 (`engines >=22 <23`, `.nvmrc` 22.24.0); Expo SDK version untouched (Frontend).

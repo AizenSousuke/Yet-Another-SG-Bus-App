@@ -138,25 +138,57 @@ export const GetBusRouteData = async (busNumber: string) => {
 	return response.data;
 };
 
-export const GetBusStop = async (code: string, signal?: AbortSignal) => {
+/**
+ * G15: direction is "goingOut" | "goingHome" on the wire. Callers may
+ * still pass the legacy "GoingOut" | "GoingHome" enum strings.
+ */
+const toApiDirection = (direction: Direction | string): string => {
+	if (direction === (Direction.GoingOut as string) || direction === "GoingOut") {
+		return "goingOut";
+	}
+	if (direction === (Direction.GoingHome as string) || direction === "GoingHome") {
+		return "goingHome";
+	}
+	return direction;
+};
+
+/**
+ * Live arrivals for one bus stop, optionally filtered to one service.
+ * (Replaces the former busstops proxy GET by code.)
+ */
+export const GetBusStopArrivals = async (code: string, signal?: AbortSignal, serviceNo?: string) => {
 	const response = await instance.get(
-		`/busstops/${encodeURIComponent(code)}`,
-		{ signal }
+		`/bus-stops/${encodeURIComponent(code)}/arrivals`,
+		{ signal, params: serviceNo ? { serviceNo } : undefined }
 	);
 	return response.data;
 };
 
+/** Backward-compatible alias for GetBusStopArrivals. */
+export const GetBusStop = GetBusStopArrivals;
+
+/**
+ * Tracked-services flags for one bus stop in the signed-in user's
+ * settings. (Replaces the former settings busStop/details GET.)
+ */
+export const GetTrackedServices = async (
+	code: string,
+	direction: Direction | string,
+	signal?: AbortSignal
+) => {
+	const response = await instance.get(
+		`/bus-stops/${encodeURIComponent(code)}/tracked-services`,
+		{ signal, params: { direction: toApiDirection(direction) } }
+	);
+	return response.data;
+};
+
+/** Backward-compatible alias: argument order was (direction, code). */
 export const GetBusStopDetails = async (
 	direction: string,
 	code: string,
 	signal?: AbortSignal
-) => {
-	const response = await instance.get(
-		`/settings/busstop/details/${encodeURIComponent(direction)}/${encodeURIComponent(code)}`,
-		{ signal }
-	);
-	return response.data;
-};
+) => GetTrackedServices(code, direction, signal);
 
 export const GetBusStopByCode = async (code: string) => {
 	const response = await instance.get(`/busstops`, {
@@ -194,21 +226,35 @@ export const SearchBusStop = async (term: string) => {
  */
 export const GetSettings = async (token?: string | null, signal?: AbortSignal) => {
 	void token;
-	const response = await instance.get(`/settings`, { signal });
+	const response = await instance.get(`/me/settings`, { signal });
+	return response.data;
+};
+
+/**
+ * Replace the whole settings lists. Body uses the new wire names:
+ * { goingOut: string[], goingHome: string[] } (bus stop codes).
+ */
+export const UpdateSettings = async (goingOut: string[], goingHome: string[]) => {
+	const response = await instance.put(`/me/settings`, { goingOut, goingHome });
 	return response.data;
 };
 
 export const AddCodeToSettings = async (token: string | null, code: string, GoingOut = true) => {
 	// token kept for caller compatibility; see GetSettings note.
 	void token;
-	const response = await instance.put(`/settings/update`, { code, GoingOut });
+	const response = await instance.post(`/me/settings/bus-stops`, {
+		code,
+		direction: GoingOut ? "goingOut" : "goingHome",
+	});
 	return response.data;
 };
 
 export const RemoveCodeFromSettings = async (token: string | null, code: string, GoingOut = true) => {
 	// token kept for caller compatibility; see GetSettings note.
 	void token;
-	const response = await instance.put(`/settings/remove`, { code, GoingOut });
+	const response = await instance.delete(`/me/settings/bus-stops/${encodeURIComponent(code)}`, {
+		params: { direction: GoingOut ? "goingOut" : "goingHome" },
+	});
 	return response.data;
 };
 
@@ -233,8 +279,8 @@ export const ExchangeAuthCode = async (code: string) => {
 };
 
 export const TrackBusAtBusStop = async (direction: Direction | string, code: string, serviceNo: string) => {
-	const response = await instance.post(`/settings/update/direction/code/track`, {
-		direction,
+	const response = await instance.post(`/me/settings/tracked-services`, {
+		direction: toApiDirection(direction),
 		code,
 		serviceNo,
 	});
@@ -242,22 +288,44 @@ export const TrackBusAtBusStop = async (direction: Direction | string, code: str
 };
 
 export const UntrackBusAtBusStop = async (direction: Direction | string, code: string, serviceNo: string) => {
-	const response = await instance.post(`/settings/update/direction/code/untrack`, {
-		direction,
-		code,
-		serviceNo,
+	const response = await instance.delete(`/me/settings/tracked-services/${encodeURIComponent(serviceNo)}`, {
+		params: { code, direction: toApiDirection(direction) },
 	});
 	return response.data;
 };
 
 export const LogOut = async () => {
 	try {
-		const result = await instance.get(`/auth/logout`);
+		const result = await instance.post(`/auth/logout`);
 		// returns true if logged out successfully
 		return result.data;
 	} finally {
 		await clearStoredToken();
 	}
+};
+
+/**
+ * Rotate the current token: POSTs with the current token (via the
+ * interceptor), stores the returned token, and returns it. The old
+ * token is invalidated server-side by the rotation.
+ */
+export const RefreshToken = async () => {
+	const response = await instance.post(`/auth/token/refresh`);
+	const token = response.data?.token;
+	if (!token) {
+		throw new Error("Invalid or expired token");
+	}
+	await setStoredToken(token);
+	return token;
+};
+
+/**
+ * Delete the signed-in user's own account (DELETE /me). The target is
+ * always the authenticated user; no email/id is sent.
+ */
+export const DeleteMyAccount = async () => {
+	const response = await instance.delete(`/me`);
+	return response.data;
 };
 
 /**
@@ -279,11 +347,14 @@ export default {
 	GetBusRouteDataWithBusStopCode,
 	GetBusRouteData,
 	GetBusStop,
+	GetBusStopArrivals,
 	GetBusStopDetails,
+	GetTrackedServices,
 	GetBusStopByCode,
 	GetNearbyBusStop,
 	SearchBusStop,
 	GetSettings,
+	UpdateSettings,
 	AddCodeToSettings,
 	RemoveCodeFromSettings,
 	SignIn,
@@ -291,6 +362,8 @@ export default {
 	TrackBusAtBusStop,
 	UntrackBusAtBusStop,
 	LogOut,
+	RefreshToken,
+	DeleteMyAccount,
 	CheckTokenExpiry,
 	SetInterceptorsForAxiosInstance,
 	TOKEN_KEY,

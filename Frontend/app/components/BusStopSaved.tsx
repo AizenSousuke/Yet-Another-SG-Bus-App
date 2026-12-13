@@ -3,9 +3,9 @@ import { Text, View } from "react-native";
 import Collapsible from "react-native-collapsible";
 import { Icon, ListItem } from "react-native-elements";
 import {
-	GetBusStop,
+	GetBusStopArrivals,
 	GetBusStopByCode,
-	GetBusStopDetails,
+	GetTrackedServices,
 	GetBusRouteDataWithBusStopCode,
 } from "../api/api";
 import { Pressable } from "react-native";
@@ -14,7 +14,6 @@ import AppStyles from "../../assets/css/AppStyles";
 import ColourScheme from "../settings/colourScheme.json";
 import OptionsOverlay from "./OptionsOverlay";
 import TrackingOverlay from "./TrackingOverlay/TrackingOverlay";
-import { Direction } from "../classes/Enums";
 
 /**
  * Component that is used for Home\Going out page
@@ -95,7 +94,7 @@ const BusStopSaved = ({
 					console.error(error);
 				}
 			});
-		GetBusStop?.(code, signal)
+		GetBusStopArrivals?.(code, signal)
 			?.then((res: any) => {
 				if (signal?.aborted) {
 					return;
@@ -117,11 +116,9 @@ const BusStopSaved = ({
 					console.error(error);
 				}
 			});
-		GetBusStopDetails?.(
-			GoingOut
-				? Direction.GoingOut.toString()
-				: Direction.GoingHome.toString(),
+		GetTrackedServices?.(
 			code,
+			GoingOut ? "goingOut" : "goingHome",
 			signal
 		)
 			?.then((res: any) => {
@@ -133,7 +130,7 @@ const BusStopSaved = ({
 			})
 			.catch((error: any) => {
 				if (!signal?.aborted) {
-					console.error("Error from GetBusStopDetails", error);
+					console.error("Error from GetTrackedServices", error);
 				}
 			});
 	};
@@ -195,11 +192,7 @@ const BusStopSaved = ({
 						trackingVisible={trackingVisible}
 						setTrackingVisible={setTrackingVisible}
 						busDetailsData={busDetailsData}
-						direction={
-							GoingOut
-								? Direction.GoingOut.toString()
-								: Direction.GoingHome.toString()
-						}
+						direction={GoingOut ? "goingOut" : "goingHome"}
 						code={code}
 						onTrackingChanged={() => getBusStopData()}
 					/>

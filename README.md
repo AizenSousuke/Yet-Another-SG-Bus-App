@@ -55,7 +55,7 @@ Note: This is for running yarn test
 {}
 ```
 
-### Frontend\app.config.json
+### Frontend\app.config.js
 ```
 module.exports = () => {
 	const config = {
@@ -112,6 +112,10 @@ yarn install
 
 ### Get your own LTA DataMall API
 https://datamall.lta.gov.sg/content/datamall/en/request-for-api.html
+
+The official LTA DataMall site is https://datamall.lta.gov.sg (the API user
+guide PDF lives there; a local copy is gitignored and not committed to this
+repo: `LTA_DataMall_API_User_Guide.pdf`).
 
 ### Create a mongodb docker container with a replica set
 ```
@@ -269,4 +273,4 @@ and save it as a batch file.
 
 ## Known issues
 - Facebook login doesn't work suddenly when using http. 
-  - Fix is to change to https then back to http using the config json and server.js in backend.
+  - Fix is to change to https then back to http using the config json and server.ts in backend.

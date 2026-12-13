@@ -301,7 +301,17 @@ export const logoutHandler = async (req: any, res) => {
 	// its error (if any) is ignored — DB revocation above already happened
 	// and the session destroy + response below must still run.
 	try {
-		if (typeof req.logout === "function") {
+		// Only call Passport logout for a real Passport session. On a
+		// DB-token-only request (no session login) Passport throws
+		// asynchronously inside its session manager (regenerate of an
+		// undefined session), escaping this try/catch. The DB token
+		// above is already revoked and the session destroy below runs
+		// regardless.
+		const hasPassportSession =
+			typeof req.isAuthenticated === "function"
+				? req.isAuthenticated()
+				: !!req.session?.passport?.user;
+		if (hasPassportSession && typeof req.logout === "function") {
 			req.logout(() => {
 				// Intentionally empty: callback errors must not block logout.
 			});
@@ -322,6 +332,75 @@ export const logoutHandler = async (req: any, res) => {
 
 router.get("/logout", logoutHandler);
 router.post("/logout", logoutHandler);
+
+/**
+ * Refresh the authenticated user's token (G15).
+ *
+ * Minimal rotation on the CURRENT model: issue a new DB token + expiry
+ * for the authenticated user and invalidate the old token (the single
+ * User.token column is overwritten, and authMiddleware looks tokens up
+ * by exact match, so the old token stops working immediately).
+ * The full G14 design — verified short-lived JWT plus rotating hashed
+ * refresh tokens (or opaque hashed per-device tokens) — is pending
+ * Sprint 1; do not add new schema fields for this endpoint until then.
+ */
+export const refreshTokenHandler = async (req: any, res: any) => {
+	try {
+		const payload = {
+			user: {
+				Id: req.user.id,
+				IsAdmin: req.user.isAdmin,
+			},
+		};
+
+		const tokenExpiresIn = getTokenExpirySeconds();
+
+		let token: string;
+		try {
+			token = jwt.sign(
+				payload,
+				process.env.jwtSecret ?? config.get("jwtSecret"),
+				{
+					expiresIn: tokenExpiresIn,
+					// A fresh jwtid guarantees the rotated token differs from
+					// the current one even when both are issued inside the
+					// same second (JWT iat granularity) — otherwise the
+					// "old" token would still match User.token in the DB.
+					jwtid: randomBytes(16).toString("hex"),
+				}
+			);
+		} catch (error) {
+			return res.status(500).json({ msg: "Server error" });
+		}
+
+		// Calculate the token expiration date (mirrors signin, so the JWT
+		// expiry and DB tokenExpiryDate never drift apart)
+		const expirationDate = new Date();
+		expirationDate.setSeconds(
+			expirationDate.getSeconds() + tokenExpiresIn
+		);
+
+		try {
+			await prisma.user.update({
+				where: {
+					id: req.user.id,
+				},
+				data: {
+					token: token,
+					tokenExpiryDate: expirationDate,
+				},
+			});
+		} catch (updateError) {
+			return res.status(500).json({ msg: "Server error" });
+		}
+
+		return res.status(200).json({ token });
+	} catch (error) {
+		return res.status(500).json({ msg: "Server error" });
+	}
+};
+
+router.post("/token/refresh", authMiddleware, refreshTokenHandler);
 
 /**
  * Sign in with email and password then returns jwt_token
