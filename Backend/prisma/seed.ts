@@ -13,6 +13,11 @@
  * never run inside one. Each createMany chunk is its own short transaction.
  * Re-running the seed converges: each collection is cleared right before
  * its chunked reload.
+ *
+ * Sanity gate: existing counts are read and the seed aborts before any
+ * write if a fetched collection is empty or newValid < 50% of existing.
+ * PlannedBusRoutes is fetched and logged only (no Prisma model and no
+ * insertion into live BusRoute in this seed — see main()).
  */
 import "dotenv/config";
 import prisma, { disconnectPrisma } from "../classes/PrismaSingleton";
@@ -20,9 +25,69 @@ import {
 	fetchAllBusRoutes,
 	fetchAllBusServices,
 	fetchAllBusStops,
+	fetchAllPlannedBusRoutes,
 } from "../util/ltaClient";
 
 const CHUNK_SIZE = 1000;
+
+function strOrEmpty(value: unknown): string {
+	return value === null || value === undefined ? "" : String(value);
+}
+
+export type SeedCollectionCheck = {
+	label: string;
+	existing: number;
+	fetched: number;
+	newValid: number;
+};
+
+/**
+ * Pure sanity-gate decision for the seed. Returns an abort reason, or null
+ * to proceed. Abort when a collection fetched 0 rows, when 0 valid rows
+ * survive transform/dedupe/filter, or when existing data is present and
+ * the new valid count is < 50% of it (exactly 50% passes).
+ */
+export function seedGateAbortReason(
+	checks: SeedCollectionCheck[]
+): string | null {
+	for (const check of checks) {
+		if (check.fetched <= 0) {
+			return `${check.label}: fetched 0 rows`;
+		}
+		if (check.newValid <= 0) {
+			return `${check.label}: 0 valid rows after transform/filter`;
+		}
+		if (check.existing > 0 && check.newValid < check.existing * 0.5) {
+			return (
+				`${check.label}: newValid=${check.newValid} is < 50% of ` +
+				`existing=${check.existing}`
+			);
+		}
+	}
+	return null;
+}
+
+export function countPlannedBusRoutesByEffectiveDate(
+	rows: any[],
+	now: Date = new Date()
+): { total: number; effective: number; future: number } {
+	const month = `0${now.getMonth() + 1}`.slice(-2);
+	const day = `0${now.getDate()}`.slice(-2);
+	const today = `${now.getFullYear()}-${month}-${day}`;
+	let effective = 0;
+	let future = 0;
+	for (const row of rows) {
+		const raw = row ? row.EffectiveDate : undefined;
+		const effectiveDay = typeof raw === "string" ? raw.slice(0, 10) : "";
+		if (/^\d{4}-\d{2}-\d{2}$/.test(effectiveDay) && effectiveDay <= today) {
+			effective += 1;
+		} else {
+			// Future-dated and unparseable rows are both not yet releasable.
+			future += 1;
+		}
+	}
+	return { total: rows.length, effective, future };
+}
 
 function dedupeBy<T>(rows: T[], keyOf: (row: T) => string): T[] {
 	const byKey = new Map<string, T>();
@@ -75,6 +140,14 @@ async function main() {
 	const arrayOfBusStops = await fetchAllBusStops();
 	const arrayOfBusServices = await fetchAllBusServices();
 	const arrayOfBusRoutes = await fetchAllBusRoutes();
+	// PlannedBusRoutes (LTA v6.11 §2.27): deliberately evaluation-only here.
+	// There is no PlannedBusRoute Prisma model/table and nothing is inserted
+	// into the live BusRoute collection in this seed — adding a model is a
+	// separate schema decision. When that lands, only rows with
+	// EffectiveDate <= today may be surfaced/released; future rows stay hidden.
+	const arrayOfPlannedBusRoutes = await fetchAllPlannedBusRoutes();
+	const plannedCounts =
+		countPlannedBusRoutesByEffectiveDate(arrayOfPlannedBusRoutes);
 
 	// Transform + validate before any writes.
 	const busStopsData = arrayOfBusStops
@@ -84,8 +157,8 @@ async function main() {
 				type: "Point",
 				coordinates: [Number(busStop.Longitude), Number(busStop.Latitude)],
 			},
-			description: busStop.Description,
-			roadName: busStop.RoadName,
+			description: strOrEmpty(busStop.Description),
+			roadName: strOrEmpty(busStop.RoadName),
 		}))
 		.filter(
 			(row: any) =>
@@ -100,16 +173,16 @@ async function main() {
 	const busServicesData = dedupeBy(
 		arrayOfBusServices.map((busService: any) => ({
 			serviceNo: String(busService.ServiceNo),
-			operator: busService.Operator,
+			operator: strOrEmpty(busService.Operator),
 			direction: Number(busService.Direction),
-			category: busService.Category,
-			originCode: busService.OriginCode,
-			destinationCode: busService.DestinationCode,
-			am_peak_freq: busService.AM_Peak_Freq,
-			am_offpeak_freq: busService.AM_Offpeak_Freq,
-			pm_peak_freq: busService.PM_Peak_Freq,
-			pm_offpeak_freq: busService.PM_Offpeak_Freq,
-			loopDesc: busService.LoopDesc,
+			category: strOrEmpty(busService.Category),
+			originCode: strOrEmpty(busService.OriginCode),
+			destinationCode: strOrEmpty(busService.DestinationCode),
+			am_peak_freq: strOrEmpty(busService.AM_Peak_Freq),
+			am_offpeak_freq: strOrEmpty(busService.AM_Offpeak_Freq),
+			pm_peak_freq: strOrEmpty(busService.PM_Peak_Freq),
+			pm_offpeak_freq: strOrEmpty(busService.PM_Offpeak_Freq),
+			loopDesc: strOrEmpty(busService.LoopDesc),
 		})),
 		(row) => `${row.serviceNo}|${row.direction}`,
 	);
@@ -117,17 +190,17 @@ async function main() {
 	const allRoutesData = dedupeBy(
 		arrayOfBusRoutes.map((busRoute: any) => ({
 			serviceNo: String(busRoute.ServiceNo),
-			operator: busRoute.Operator,
+			operator: strOrEmpty(busRoute.Operator),
 			direction: Number(busRoute.Direction),
 			stopSequence: Number(busRoute.StopSequence),
 			busStopCode: String(busRoute.BusStopCode),
 			distance: Number(busRoute.Distance),
-			wd_firstBus: busRoute.WD_FirstBus,
-			wd_lastBus: busRoute.WD_LastBus,
-			sat_firstBus: busRoute.SAT_FirstBus,
-			sat_lastBus: busRoute.SAT_LastBus,
-			sun_firstBus: busRoute.SUN_FirstBus,
-			sun_lastBus: busRoute.SUN_LastBus,
+			wd_firstBus: strOrEmpty(busRoute.WD_FirstBus),
+			wd_lastBus: strOrEmpty(busRoute.WD_LastBus),
+			sat_firstBus: strOrEmpty(busRoute.SAT_FirstBus),
+			sat_lastBus: strOrEmpty(busRoute.SAT_LastBus),
+			sun_firstBus: strOrEmpty(busRoute.SUN_FirstBus),
+			sun_lastBus: strOrEmpty(busRoute.SUN_LastBus),
 		})),
 		(row) => `${row.serviceNo}|${row.direction}|${row.busStopCode}`,
 	);
@@ -141,9 +214,41 @@ async function main() {
 		`Fetched stops=${arrayOfBusStops.length} services=${arrayOfBusServices.length} routes=${arrayOfBusRoutes.length}; ` +
 			`valid stops=${validStops.length} services=${busServicesData.length} routes=${busRoutesData.length}`,
 	);
+	console.log(
+		`PlannedBusRoutes total=${plannedCounts.total} effective=${plannedCounts.effective} future=${plannedCounts.future} (evaluation only, not inserted)`,
+	);
 
-	if (!validStops.length || !busServicesData.length || !busRoutesData.length) {
-		throw new Error("Incomplete LTA fetch — aborting before any writes");
+	// Sanity gate: read existing counts and abort before any write (every
+	// deleteMany, and the geo-index creation below) on a truncated fetch.
+	const existingCounts = {
+		busStops: await prisma.busStop.count(),
+		busServices: await prisma.busService.count(),
+		busRoutes: await prisma.busRoute.count(),
+	};
+	const abortReason = seedGateAbortReason([
+		{
+			label: "BusStop",
+			fetched: arrayOfBusStops.length,
+			existing: existingCounts.busStops,
+			newValid: validStops.length,
+		},
+		{
+			label: "BusService",
+			fetched: arrayOfBusServices.length,
+			existing: existingCounts.busServices,
+			newValid: busServicesData.length,
+		},
+		{
+			label: "BusRoute",
+			fetched: arrayOfBusRoutes.length,
+			existing: existingCounts.busRoutes,
+			newValid: busRoutesData.length,
+		},
+	]);
+	if (abortReason) {
+		throw new Error(
+			`Seed sanity gate abort - ${abortReason}; aborting before any writes`
+		);
 	}
 
 	await ensureGeoIndex();
@@ -174,12 +279,14 @@ async function main() {
 	);
 }
 
-main()
-	.then(async () => {
-		await disconnectPrisma();
-	})
-	.catch(async (e) => {
-		console.error(e);
-		await disconnectPrisma();
-		process.exit(1);
-	});
+if (require.main === module) {
+	main()
+		.then(async () => {
+			await disconnectPrisma();
+		})
+		.catch(async (e) => {
+			console.error(e);
+			await disconnectPrisma();
+			process.exit(1);
+		});
+}

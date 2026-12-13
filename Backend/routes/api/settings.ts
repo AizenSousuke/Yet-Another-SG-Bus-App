@@ -471,7 +471,7 @@ router.post("/update/direction/code/track",
 		try {
 		const { code, direction, serviceNo } = req.body ?? {};
 		const userId = req.user.id;
-		const directionField = typeof direction === "string" ? DIRECTION_FIELD[direction as keyof typeof DIRECTION_FIELD] : undefined;
+		const directionField = typeof direction === "string" && Object.prototype.hasOwnProperty.call(DIRECTION_FIELD, direction) ? DIRECTION_FIELD[direction as keyof typeof DIRECTION_FIELD] : undefined;
 		if (!directionField || typeof code !== "string" || !code || typeof serviceNo !== "string" || !serviceNo) {
 			return res.status(400).json({ msg: "direction, code and serviceNo are required" });
 		}
@@ -634,7 +634,7 @@ router.post("/update/direction/code/untrack",
 		try {
 		const { code, direction, serviceNo } = req.body ?? {};
 		const userId = req.user.id;
-		const directionField = typeof direction === "string" ? DIRECTION_FIELD[direction as keyof typeof DIRECTION_FIELD] : undefined;
+		const directionField = typeof direction === "string" && Object.prototype.hasOwnProperty.call(DIRECTION_FIELD, direction) ? DIRECTION_FIELD[direction as keyof typeof DIRECTION_FIELD] : undefined;
 		if (!directionField || typeof code !== "string" || !code || typeof serviceNo !== "string" || !serviceNo) {
 			return res.status(400).json({ msg: "direction, code and serviceNo are required" });
 		}
