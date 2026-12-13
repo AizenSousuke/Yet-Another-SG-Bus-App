@@ -231,10 +231,11 @@ import { PrismaClient } from "@prisma/client";
 //     });
 // });
 
-import setupPrisma from "../../tests/prisma-environment-setup";
-
+// The singleton's default export is mocked with the setup-owned client that
+// globalSetup stashes on globalThis (see tests/prisma-environment-setup.ts).
 jest.mock('../../classes/PrismaSingleton', () => ({
-    getPrisma: jest.fn(() => setupPrisma), // Mock prisma with the initialized instance from setup
+    __esModule: true,
+    default: (globalThis as any).__TEST_PRISMA__,
 }));
 
 describe('GET /', () => {

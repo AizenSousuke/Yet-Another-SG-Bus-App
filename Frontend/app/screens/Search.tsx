@@ -10,7 +10,6 @@ import {
 import { SearchBar } from "react-native-elements";
 import { SearchBusStop } from "../api/api";
 import BusStopListPureComponent from "../components/BusStopListPureComponent";
-import Constants from "expo-constants";
 
 const options = {
 	keys: ["busStopCode", "roadName"],
@@ -31,40 +30,35 @@ const Search = () => {
 	const searchLength = 1;
 	const limitResultsPerPage = 5;
 	const [loading, setLoading] = useState(false);
+	const [error, setError] = useState<string | null>(null);
 	const searchBarRef = useRef();
 
 	const searchForBusStops = async () => {
-		console.log("Searching for bus stops");
-		console.log(
-			"Constants expoConfig: " + JSON.stringify(Constants.expoConfig)
-		);
 		// Search for bus stops
 		if (search.length >= searchLength) {
 			ToastAndroid.show("Searching", ToastAndroid.SHORT);
 			setLoading(true);
+			setError(null);
 
-			// ToastAndroid.show("Searching " + Constants.expoConfig?.extra?.BACKEND_API, ToastAndroid.SHORT);
-			// Check if there's data in the db table
-			SearchBusStop(search)
-				.then(
-					(res) => {
-						ToastAndroid.show(res.msg, ToastAndroid.SHORT);
-						setBusStops(res.details);
-					},
-					(rej) => {
-						ToastAndroid.show("Search failed", ToastAndroid.SHORT);
-					}
-				)
-				.catch((error) => {
-					console.error(error);
-					ToastAndroid.show(
-						"Error in SearchBusStop: " + error,
-						ToastAndroid.SHORT
-					);
-				})
-				.finally(() => {
-					setLoading(false);
-				});
+			try {
+				const res = await SearchBusStop(search);
+				if (res?.msg) {
+					ToastAndroid.show(res.msg, ToastAndroid.SHORT);
+				}
+				setBusStops(res?.details ?? []);
+			} catch (err: any) {
+				console.error(err);
+				const message =
+					err?.message ?? "Search failed";
+				setError(message);
+				setBusStops([]);
+				ToastAndroid.show(
+					"Error in SearchBusStop: " + message,
+					ToastAndroid.SHORT
+				);
+			} finally {
+				setLoading(false);
+			}
 		} else {
 			ToastAndroid.show(
 				"Enter at least 1 character.",
@@ -120,6 +114,10 @@ const Search = () => {
 						size={"large"}
 						style={{ padding: 10 }}
 					/>
+				) : error ? (
+					<Text style={{ textAlign: "center", padding: 10 }}>
+						{error}
+					</Text>
 				) : (
 					<View></View>
 				)

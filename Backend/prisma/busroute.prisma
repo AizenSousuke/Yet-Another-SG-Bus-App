@@ -3,7 +3,7 @@ model BusRoute {
     serviceNo    String
     operator     String
     direction    Int
-    stopSequence Float
+    stopSequence Int
     busStopCode  String
     distance     Float
     wd_firstBus  String

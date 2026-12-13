@@ -1,0 +1,18 @@
+# Gitignored files/directories Orca copies (private copy per worktree,
+# not a symlink) from the primary checkout into each new worktree.
+# Literal paths only - one per line, no globs or negation.
+# Missing or non-gitignored paths are skipped.
+
+# Backend local config (config package; gitignored via *\config)
+Backend/config
+
+# Frontend Expo config (gitignored local file)
+Frontend/app.config.js
+
+# Environment files (gitignored via .env*)
+.env
+.env.local
+Backend/.env
+Backend/.env.local
+Frontend/.env
+Frontend/.env.local
