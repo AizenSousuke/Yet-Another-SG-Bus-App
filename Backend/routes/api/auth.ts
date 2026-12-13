@@ -8,10 +8,7 @@ import jwt from "jsonwebtoken";
 import { check, validationResult } from "express-validator";
 import passport from "passport";
 import { rateLimit } from "express-rate-limit";
-import PrismaSingleton from "../../classes/PrismaSingleton";
 import prisma from "../../classes/PrismaSingleton";
-
-// const prisma = PrismaSingleton.getPrisma();
 
 // Strict limiter for credential/token-check endpoints
 const strictAuthLimiter = rateLimit({

@@ -1,10 +1,8 @@
 import express from "express";
 const router = express.Router();
 import authMiddleware from "../../middleware/auth";
-import PrismaSingleton from "../../classes/PrismaSingleton";
 import { IBusStopBuses } from '../../models/BusStopBuses';
 import prisma from "../../classes/PrismaSingleton";
-// const prisma = PrismaSingleton.getPrisma();
 
 // Local copy of the frontend Direction enum values (FE sends these strings).
 // Kept local so the backend no longer imports from Frontend/.

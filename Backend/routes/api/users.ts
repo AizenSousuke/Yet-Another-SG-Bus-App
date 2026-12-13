@@ -6,9 +6,7 @@ import bcrypt from "bcryptjs";
 import config from "config";
 import jwt from "jsonwebtoken";
 import authMiddleware from "../../middleware/auth";
-import PrismaSingleton from "../../classes/PrismaSingleton";
 import prisma from "../../classes/PrismaSingleton";
-// const prisma = PrismaSingleton.getPrisma();
 
 router.get("/", authMiddleware, async (req: any, res) => {
 	try {

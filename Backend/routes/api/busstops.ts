@@ -2,11 +2,9 @@ import express from "express";
 const router = express.Router();
 import { check, validationResult } from "express-validator";
 import config from "config";
-import PrismaSingleton from "../../classes/PrismaSingleton";
 import prisma from "../../classes/PrismaSingleton";
 import authMiddleware from "../../middleware/auth";
 import { getBusArrivals } from "../../util/ltaClient";
-// const prisma = PrismaSingleton.getPrisma();
 
 router.get("/", async (req, res) => {
 	try {

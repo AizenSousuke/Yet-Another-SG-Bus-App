@@ -9,7 +9,7 @@ import { rateLimit } from "express-rate-limit";
 import config from "config";
 import session from "express-session";
 import cookieParser from "cookie-parser";
-import prisma from "./classes/PrismaSingleton";
+import prisma, { disconnectPrisma } from "./classes/PrismaSingleton";
 
 // Add self signed key for https
 // const https = require("https");
@@ -23,10 +23,7 @@ import prisma from "./classes/PrismaSingleton";
 
 // Passport
 import passport from "passport";
-import PrismaSingleton from "./classes/PrismaSingleton";
 const FacebookStrategy = require("passport-facebook").Strategy;
-
-// const prisma = PrismaSingleton.getPrisma();
 
 // Connect Database
 (async () => {
@@ -40,9 +37,24 @@ const FacebookStrategy = require("passport-facebook").Strategy;
 		// });
 
 		// Normal way to get http
-		app.listen(PORT, () => {
+		const server = app.listen(PORT, () => {
 			console.log("Listening on port %s", PORT);
 		});
+
+		let shuttingDown = false;
+		const shutdown = (signal: string) => {
+			if (shuttingDown) return;
+			shuttingDown = true;
+			console.log(`Received ${signal}, shutting down...`);
+			const forceExit = setTimeout(() => process.exit(1), 10000);
+			forceExit.unref();
+			server.close(async () => {
+				await disconnectPrisma();
+				process.exit(0);
+			});
+		};
+		process.on("SIGINT", () => shutdown("SIGINT"));
+		process.on("SIGTERM", () => shutdown("SIGTERM"));
 	}
 })();
 
