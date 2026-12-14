@@ -3,12 +3,20 @@
 exports[`BusInformation renders according to snapshot 1`] = `
 <RNCSafeAreaView
   edges={
-    [
-      "bottom",
-      "left",
-      "right",
-      "top",
-    ]
+    {
+      "bottom": "additive",
+      "left": "additive",
+      "right": "additive",
+      "top": "additive",
+    }
+  }
+  style={
+    {
+      "display": "flex",
+      "flexGrow": 1,
+      "maxHeight": "90%",
+      "width": "80%",
+    }
   }
 >
   <View
@@ -28,11 +36,12 @@ exports[`BusInformation renders according to snapshot 1`] = `
   >
     <RNCSafeAreaView
       edges={
-        [
-          "left",
-          "top",
-          "right",
-        ]
+        {
+          "bottom": "off",
+          "left": "additive",
+          "right": "additive",
+          "top": "additive",
+        }
       }
       style={
         {
@@ -88,10 +97,9 @@ exports[`BusInformation renders according to snapshot 1`] = `
         "backgroundColor": "#fff",
         "borderColor": "#e3e3e3",
         "borderRadius": 3,
-        "borderWidth": 1,
+        "borderWidth": 0,
         "flexDirection": "row",
         "height": 40,
-        "marginBottom": 0,
         "marginHorizontal": 10,
         "marginVertical": 5,
         "overflow": "hidden",
@@ -102,7 +110,7 @@ exports[`BusInformation renders according to snapshot 1`] = `
       style={
         {
           "borderRightColor": "#bdc6cf",
-          "borderRightWidth": 1,
+          "borderRightWidth": 0,
           "flex": 1,
         }
       }
@@ -147,9 +155,12 @@ exports[`BusInformation renders according to snapshot 1`] = `
           style={
             {
               "alignItems": "center",
-              "backgroundColor": "#370617",
+              "backgroundColor": "#de3c17",
+              "borderRadius": 20,
               "flex": 1,
+              "height": 70,
               "justifyContent": "center",
+              "margin": 3,
             }
           }
         >
@@ -163,85 +174,7 @@ exports[`BusInformation renders according to snapshot 1`] = `
             }
             testID="buttonGroupItemText"
           >
-            <View
-              style={
-                [
-                  {
-                    "borderRadius": 3,
-                    "overflow": "hidden",
-                  },
-                  {
-                    "borderRadius": 3,
-                  },
-                  undefined,
-                  false,
-                ]
-              }
-            >
-              <View
-                accessibilityRole="button"
-                accessibilityState={
-                  {
-                    "busy": false,
-                    "checked": undefined,
-                    "disabled": false,
-                    "expanded": undefined,
-                    "selected": undefined,
-                  }
-                }
-                accessibilityValue={
-                  {
-                    "max": undefined,
-                    "min": undefined,
-                    "now": undefined,
-                    "text": undefined,
-                  }
-                }
-                accessible={true}
-                collapsable={false}
-                focusable={true}
-                onClick={[Function]}
-                onResponderGrant={[Function]}
-                onResponderMove={[Function]}
-                onResponderRelease={[Function]}
-                onResponderTerminate={[Function]}
-                onResponderTerminationRequest={[Function]}
-                onStartShouldSetResponder={[Function]}
-                style={
-                  {
-                    "opacity": 1,
-                  }
-                }
-              >
-                <View
-                  style={
-                    {
-                      "alignItems": "center",
-                      "backgroundColor": "#2089dc",
-                      "borderColor": "#2089dc",
-                      "borderRadius": 3,
-                      "borderWidth": 0,
-                      "flexDirection": "row",
-                      "justifyContent": "center",
-                      "padding": 8,
-                    }
-                  }
-                >
-                  <Text
-                    style={
-                      {
-                        "color": "white",
-                        "fontSize": 18,
-                        "paddingVertical": 1,
-                        "textAlign": "center",
-                      }
-                    }
-                  >
-                    Information
-                  </Text>
-                </View>
-              </View>
-            </View>
+            Information
           </Text>
         </View>
       </View>
@@ -293,8 +226,12 @@ exports[`BusInformation renders according to snapshot 1`] = `
           style={
             {
               "alignItems": "center",
+              "backgroundColor": "#e6af54",
+              "borderRadius": 20,
               "flex": 1,
+              "height": 70,
               "justifyContent": "center",
+              "margin": 3,
             }
           }
         >
@@ -308,155 +245,108 @@ exports[`BusInformation renders according to snapshot 1`] = `
             }
             testID="buttonGroupItemText"
           >
-            <View
-              style={
-                [
-                  {
-                    "borderRadius": 3,
-                    "overflow": "hidden",
-                  },
-                  {
-                    "borderRadius": 3,
-                  },
-                  undefined,
-                  false,
-                ]
-              }
-            >
-              <View
-                accessibilityRole="button"
-                accessibilityState={
-                  {
-                    "busy": false,
-                    "checked": undefined,
-                    "disabled": false,
-                    "expanded": undefined,
-                    "selected": undefined,
-                  }
-                }
-                accessibilityValue={
-                  {
-                    "max": undefined,
-                    "min": undefined,
-                    "now": undefined,
-                    "text": undefined,
-                  }
-                }
-                accessible={true}
-                collapsable={false}
-                focusable={true}
-                onClick={[Function]}
-                onResponderGrant={[Function]}
-                onResponderMove={[Function]}
-                onResponderRelease={[Function]}
-                onResponderTerminate={[Function]}
-                onResponderTerminationRequest={[Function]}
-                onStartShouldSetResponder={[Function]}
-                style={
-                  {
-                    "opacity": 1,
-                  }
-                }
-                testID="RouteButton"
-              >
-                <View
-                  style={
-                    {
-                      "alignItems": "center",
-                      "backgroundColor": "#2089dc",
-                      "borderColor": "#2089dc",
-                      "borderRadius": 3,
-                      "borderWidth": 0,
-                      "flexDirection": "row",
-                      "justifyContent": "center",
-                      "padding": 8,
-                    }
-                  }
-                >
-                  <Text
-                    style={
-                      {
-                        "color": "white",
-                        "fontSize": 18,
-                        "paddingVertical": 1,
-                        "textAlign": "center",
-                      }
-                    }
-                  >
-                    Route
-                  </Text>
-                </View>
-              </View>
-            </View>
+            Route
           </Text>
         </View>
       </View>
     </View>
   </View>
-  <RCTScrollView
+  <View
     style={
       {
-        "flexGrow": 0,
+        "backgroundColor": "#ffffff",
+        "borderColor": "#e1e8ee",
+        "borderWidth": 1,
+        "flexGrow": 1,
+        "margin": 0,
+        "marginBottom": 0,
+        "maxHeight": "95%",
+        "padding": 15,
+        "shadowColor": "rgba(0,0,0, .2)",
+        "shadowOffset": {
+          "height": 0,
+          "width": 0,
+        },
+        "shadowOpacity": 1,
+        "shadowRadius": 1,
       }
     }
   >
-    <View>
-      <View
-        style={
+    <View
+      style={
+        {
+          "backgroundColor": "transparent",
+        }
+      }
+    >
+      <RCTScrollView
+        ListHeaderComponent={
+          <React.Fragment>
+            <Themed.CardTitle>
+              Information
+            </Themed.CardTitle>
+            <Themed.CardDivider
+              width={1}
+            />
+            <Table
+              information={
+                [
+                  {},
+                ]
+              }
+            />
+          </React.Fragment>
+        }
+        contentContainerStyle={
           {
-            "backgroundColor": "#ffffff",
-            "borderColor": "#e1e8ee",
-            "borderWidth": 1,
-            "margin": 15,
-            "marginBottom": 0,
-            "padding": 15,
-            "shadowColor": "rgba(0,0,0, .2)",
-            "shadowOffset": {
-              "height": 0,
-              "width": 0,
-            },
-            "shadowOpacity": 1,
-            "shadowRadius": 1,
+            "paddingBottom": 0,
           }
         }
+        data={[]}
+        getItem={[Function]}
+        getItemCount={[Function]}
+        keyExtractor={[Function]}
+        onContentSizeChange={[Function]}
+        onLayout={[Function]}
+        onMomentumScrollBegin={[Function]}
+        onMomentumScrollEnd={[Function]}
+        onScroll={[Function]}
+        onScrollBeginDrag={[Function]}
+        onScrollEndDrag={[Function]}
+        removeClippedSubviews={false}
+        renderItem={[Function]}
+        scrollEventThrottle={0.0001}
+        stickyHeaderIndices={[]}
+        viewabilityConfigCallbackPairs={[]}
       >
-        <View
-          style={
-            {
-              "backgroundColor": "transparent",
-            }
-          }
-        >
-          <Text
-            style={
-              {
-                "color": "#43484d",
-                "fontSize": 18,
-                "fontWeight": "bold",
-                "marginBottom": 15,
-                "textAlign": "center",
-              }
-            }
-            testID="cardTitle"
-          >
-            Information
-          </Text>
+        <View>
           <View
-            style={
-              {
-                "borderBottomColor": "#bcbbc1",
-                "borderBottomWidth": 1,
-                "marginBottom": 15,
-              }
-            }
-          />
-          <View
-            style={
-              {
-                "display": "flex",
-              }
-            }
+            collapsable={false}
+            onLayout={[Function]}
           >
+            <Text
+              style={
+                {
+                  "color": "#43484d",
+                  "fontSize": 18,
+                  "fontWeight": "bold",
+                  "marginBottom": 15,
+                  "textAlign": "center",
+                }
+              }
+              testID="cardTitle"
+            >
+              Information
+            </Text>
+            <View
+              style={
+                {
+                  "borderBottomColor": "#bcbbc1",
+                  "borderBottomWidth": 1,
+                  "marginBottom": 15,
+                }
+              }
+            />
             <View
               style={
                 {
@@ -466,94 +356,35 @@ exports[`BusInformation renders according to snapshot 1`] = `
             >
               <View
                 style={
-                  [
-                    {
-                      "display": "flex",
-                      "flexDirection": "row",
-                      "justifyContent": "space-between",
-                    },
-                    {
-                      "backgroundColor": "#ffbaba",
-                    },
-                  ]
-                }
-              >
-                <View
-                  style={
-                    {
-                      "borderColor": "#ffbaba",
-                      "borderWidth": 1,
-                      "display": "flex",
-                      "flex": 1,
-                      "flexDirection": "row",
-                      "justifyContent": "space-between",
-                      "padding": 5,
-                    }
-                  }
-                >
-                  <Text
-                    style={
-                      {
-                        "color": "#242424",
-                        "fontSize": 12,
-                      }
-                    }
-                  >
-                    First Bus
-                  </Text>
-                </View>
-                <View
-                  style={
-                    {
-                      "borderColor": "#ffbaba",
-                      "borderWidth": 1,
-                      "display": "flex",
-                      "flex": 1,
-                      "flexDirection": "row",
-                      "justifyContent": "space-between",
-                      "padding": 5,
-                    }
-                  }
-                >
-                  <Text
-                    style={
-                      {
-                        "color": "#242424",
-                        "fontSize": 12,
-                      }
-                    }
-                  >
-                    Last Bus
-                  </Text>
-                </View>
-              </View>
-              <View
-                style={
                   {
                     "display": "flex",
-                    "flexDirection": "row",
-                    "justifyContent": "space-between",
                   }
                 }
               >
                 <View
                   style={
-                    {
-                      "borderColor": "#ffbaba",
-                      "borderWidth": 1,
-                      "display": "flex",
-                      "flex": 1,
-                      "flexDirection": "row",
-                      "justifyContent": "space-between",
-                      "padding": 5,
-                    }
+                    [
+                      {
+                        "display": "flex",
+                        "flexDirection": "row",
+                        "justifyContent": "space-between",
+                      },
+                      {
+                        "backgroundColor": "#ffbaba",
+                      },
+                    ]
                   }
                 >
                   <View
                     style={
                       {
+                        "borderColor": "#ffbaba",
+                        "borderWidth": 1,
                         "display": "flex",
-                        "flex": 0.5,
+                        "flex": 1,
+                        "flexDirection": "row",
+                        "justifyContent": "space-between",
+                        "padding": 5,
                       }
                     }
                   >
@@ -565,14 +396,19 @@ exports[`BusInformation renders according to snapshot 1`] = `
                         }
                       }
                     >
-                      WEEKDAY
+                      First Bus
                     </Text>
                   </View>
                   <View
                     style={
                       {
+                        "borderColor": "#ffbaba",
+                        "borderWidth": 1,
                         "display": "flex",
-                        "flex": 0.5,
+                        "flex": 1,
+                        "flexDirection": "row",
+                        "justifyContent": "space-between",
+                        "padding": 5,
                       }
                     }
                   >
@@ -584,296 +420,358 @@ exports[`BusInformation renders according to snapshot 1`] = `
                         }
                       }
                     >
-                       hrs
+                      Last Bus
                     </Text>
                   </View>
                 </View>
                 <View
                   style={
                     {
-                      "borderColor": "#ffbaba",
-                      "borderWidth": 1,
                       "display": "flex",
-                      "flex": 1,
                       "flexDirection": "row",
                       "justifyContent": "space-between",
-                      "padding": 5,
                     }
                   }
                 >
                   <View
                     style={
                       {
+                        "borderColor": "#ffbaba",
+                        "borderWidth": 1,
                         "display": "flex",
-                        "flex": 0.5,
+                        "flex": 1,
+                        "flexDirection": "row",
+                        "justifyContent": "space-between",
+                        "padding": 5,
                       }
                     }
                   >
-                    <Text
+                    <View
                       style={
                         {
-                          "color": "#242424",
-                          "fontSize": 12,
+                          "display": "flex",
+                          "flex": 0.5,
                         }
                       }
                     >
-                      WEEKDAY
-                    </Text>
+                      <Text
+                        style={
+                          {
+                            "color": "#242424",
+                            "fontSize": 12,
+                          }
+                        }
+                      >
+                        WEEKDAY
+                      </Text>
+                    </View>
+                    <View
+                      style={
+                        {
+                          "display": "flex",
+                          "flex": 0.5,
+                        }
+                      }
+                    >
+                      <Text
+                        style={
+                          {
+                            "color": "#242424",
+                            "fontSize": 12,
+                          }
+                        }
+                      >
+                         hrs
+                      </Text>
+                    </View>
                   </View>
                   <View
                     style={
                       {
+                        "borderColor": "#ffbaba",
+                        "borderWidth": 1,
                         "display": "flex",
-                        "flex": 0.5,
+                        "flex": 1,
+                        "flexDirection": "row",
+                        "justifyContent": "space-between",
+                        "padding": 5,
                       }
                     }
                   >
-                    <Text
+                    <View
                       style={
                         {
-                          "color": "#242424",
-                          "fontSize": 12,
+                          "display": "flex",
+                          "flex": 0.5,
                         }
                       }
                     >
-                       hrs
-                    </Text>
-                  </View>
-                </View>
-              </View>
-              <View
-                style={
-                  {
-                    "display": "flex",
-                    "flexDirection": "row",
-                    "justifyContent": "space-between",
-                  }
-                }
-              >
-                <View
-                  style={
-                    {
-                      "borderColor": "#ffbaba",
-                      "borderWidth": 1,
-                      "display": "flex",
-                      "flex": 1,
-                      "flexDirection": "row",
-                      "justifyContent": "space-between",
-                      "padding": 5,
-                    }
-                  }
-                >
-                  <View
-                    style={
-                      {
-                        "display": "flex",
-                        "flex": 0.5,
-                      }
-                    }
-                  >
-                    <Text
+                      <Text
+                        style={
+                          {
+                            "color": "#242424",
+                            "fontSize": 12,
+                          }
+                        }
+                      >
+                        WEEKDAY
+                      </Text>
+                    </View>
+                    <View
                       style={
                         {
-                          "color": "#242424",
-                          "fontSize": 12,
+                          "display": "flex",
+                          "flex": 0.5,
                         }
                       }
                     >
-                      SAT
-                    </Text>
-                  </View>
-                  <View
-                    style={
-                      {
-                        "display": "flex",
-                        "flex": 0.5,
-                      }
-                    }
-                  >
-                    <Text
-                      style={
-                        {
-                          "color": "#242424",
-                          "fontSize": 12,
+                      <Text
+                        style={
+                          {
+                            "color": "#242424",
+                            "fontSize": 12,
+                          }
                         }
-                      }
-                    >
-                       hrs
-                    </Text>
-                  </View>
-                </View>
-                <View
-                  style={
-                    {
-                      "borderColor": "#ffbaba",
-                      "borderWidth": 1,
-                      "display": "flex",
-                      "flex": 1,
-                      "flexDirection": "row",
-                      "justifyContent": "space-between",
-                      "padding": 5,
-                    }
-                  }
-                >
-                  <View
-                    style={
-                      {
-                        "display": "flex",
-                        "flex": 0.5,
-                      }
-                    }
-                  >
-                    <Text
-                      style={
-                        {
-                          "color": "#242424",
-                          "fontSize": 12,
-                        }
-                      }
-                    >
-                      SAT
-                    </Text>
-                  </View>
-                  <View
-                    style={
-                      {
-                        "display": "flex",
-                        "flex": 0.5,
-                      }
-                    }
-                  >
-                    <Text
-                      style={
-                        {
-                          "color": "#242424",
-                          "fontSize": 12,
-                        }
-                      }
-                    >
-                       hrs
-                    </Text>
-                  </View>
-                </View>
-              </View>
-              <View
-                style={
-                  {
-                    "display": "flex",
-                    "flexDirection": "row",
-                    "justifyContent": "space-between",
-                  }
-                }
-              >
-                <View
-                  style={
-                    {
-                      "borderColor": "#ffbaba",
-                      "borderWidth": 1,
-                      "display": "flex",
-                      "flex": 1,
-                      "flexDirection": "row",
-                      "justifyContent": "space-between",
-                      "padding": 5,
-                    }
-                  }
-                >
-                  <View
-                    style={
-                      {
-                        "display": "flex",
-                        "flex": 0.5,
-                      }
-                    }
-                  >
-                    <Text
-                      style={
-                        {
-                          "color": "#242424",
-                          "fontSize": 12,
-                        }
-                      }
-                    >
-                      SUN
-                    </Text>
-                  </View>
-                  <View
-                    style={
-                      {
-                        "display": "flex",
-                        "flex": 0.5,
-                      }
-                    }
-                  >
-                    <Text
-                      style={
-                        {
-                          "color": "#242424",
-                          "fontSize": 12,
-                        }
-                      }
-                    >
-                       hrs
-                    </Text>
+                      >
+                         hrs
+                      </Text>
+                    </View>
                   </View>
                 </View>
                 <View
                   style={
                     {
-                      "borderColor": "#ffbaba",
-                      "borderWidth": 1,
                       "display": "flex",
-                      "flex": 1,
                       "flexDirection": "row",
                       "justifyContent": "space-between",
-                      "padding": 5,
                     }
                   }
                 >
                   <View
                     style={
                       {
+                        "borderColor": "#ffbaba",
+                        "borderWidth": 1,
                         "display": "flex",
-                        "flex": 0.5,
+                        "flex": 1,
+                        "flexDirection": "row",
+                        "justifyContent": "space-between",
+                        "padding": 5,
                       }
                     }
                   >
-                    <Text
+                    <View
                       style={
                         {
-                          "color": "#242424",
-                          "fontSize": 12,
+                          "display": "flex",
+                          "flex": 0.5,
                         }
                       }
                     >
-                      SUN
-                    </Text>
+                      <Text
+                        style={
+                          {
+                            "color": "#242424",
+                            "fontSize": 12,
+                          }
+                        }
+                      >
+                        SAT
+                      </Text>
+                    </View>
+                    <View
+                      style={
+                        {
+                          "display": "flex",
+                          "flex": 0.5,
+                        }
+                      }
+                    >
+                      <Text
+                        style={
+                          {
+                            "color": "#242424",
+                            "fontSize": 12,
+                          }
+                        }
+                      >
+                         hrs
+                      </Text>
+                    </View>
                   </View>
                   <View
                     style={
                       {
+                        "borderColor": "#ffbaba",
+                        "borderWidth": 1,
                         "display": "flex",
-                        "flex": 0.5,
+                        "flex": 1,
+                        "flexDirection": "row",
+                        "justifyContent": "space-between",
+                        "padding": 5,
                       }
                     }
                   >
-                    <Text
+                    <View
                       style={
                         {
-                          "color": "#242424",
-                          "fontSize": 12,
+                          "display": "flex",
+                          "flex": 0.5,
                         }
                       }
                     >
-                       hrs
-                    </Text>
+                      <Text
+                        style={
+                          {
+                            "color": "#242424",
+                            "fontSize": 12,
+                          }
+                        }
+                      >
+                        SAT
+                      </Text>
+                    </View>
+                    <View
+                      style={
+                        {
+                          "display": "flex",
+                          "flex": 0.5,
+                        }
+                      }
+                    >
+                      <Text
+                        style={
+                          {
+                            "color": "#242424",
+                            "fontSize": 12,
+                          }
+                        }
+                      >
+                         hrs
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+                <View
+                  style={
+                    {
+                      "display": "flex",
+                      "flexDirection": "row",
+                      "justifyContent": "space-between",
+                    }
+                  }
+                >
+                  <View
+                    style={
+                      {
+                        "borderColor": "#ffbaba",
+                        "borderWidth": 1,
+                        "display": "flex",
+                        "flex": 1,
+                        "flexDirection": "row",
+                        "justifyContent": "space-between",
+                        "padding": 5,
+                      }
+                    }
+                  >
+                    <View
+                      style={
+                        {
+                          "display": "flex",
+                          "flex": 0.5,
+                        }
+                      }
+                    >
+                      <Text
+                        style={
+                          {
+                            "color": "#242424",
+                            "fontSize": 12,
+                          }
+                        }
+                      >
+                        SUN
+                      </Text>
+                    </View>
+                    <View
+                      style={
+                        {
+                          "display": "flex",
+                          "flex": 0.5,
+                        }
+                      }
+                    >
+                      <Text
+                        style={
+                          {
+                            "color": "#242424",
+                            "fontSize": 12,
+                          }
+                        }
+                      >
+                         hrs
+                      </Text>
+                    </View>
+                  </View>
+                  <View
+                    style={
+                      {
+                        "borderColor": "#ffbaba",
+                        "borderWidth": 1,
+                        "display": "flex",
+                        "flex": 1,
+                        "flexDirection": "row",
+                        "justifyContent": "space-between",
+                        "padding": 5,
+                      }
+                    }
+                  >
+                    <View
+                      style={
+                        {
+                          "display": "flex",
+                          "flex": 0.5,
+                        }
+                      }
+                    >
+                      <Text
+                        style={
+                          {
+                            "color": "#242424",
+                            "fontSize": 12,
+                          }
+                        }
+                      >
+                        SUN
+                      </Text>
+                    </View>
+                    <View
+                      style={
+                        {
+                          "display": "flex",
+                          "flex": 0.5,
+                        }
+                      }
+                    >
+                      <Text
+                        style={
+                          {
+                            "color": "#242424",
+                            "fontSize": 12,
+                          }
+                        }
+                      >
+                         hrs
+                      </Text>
+                    </View>
                   </View>
                 </View>
               </View>
             </View>
           </View>
         </View>
-      </View>
+      </RCTScrollView>
     </View>
-  </RCTScrollView>
+  </View>
 </RNCSafeAreaView>
 `;

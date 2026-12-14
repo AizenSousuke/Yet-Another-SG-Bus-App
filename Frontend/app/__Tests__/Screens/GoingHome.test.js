@@ -2,6 +2,22 @@ import React from "react";
 import GoingHome from "../../screens/GoingHome";
 import { act, render } from "@testing-library/react-native";
 import { create } from "react-test-renderer";
+import { Provider } from "react-redux";
+
+// Minimal fake store: importing the real store starts redux-persist,
+// whose write timer crashes Jest workers with the mocked AsyncStorage.
+// getState must return the SAME reference every call, otherwise
+// useSelector re-renders forever (new goingHome array each time).
+const initialState = {
+	home: { isLoading: false },
+	busStop: { goingOut: [], goingHome: [] },
+	settings: { darkMode: false },
+};
+const store = {
+	getState: () => initialState,
+	subscribe: () => () => {},
+	dispatch: () => {},
+};
 
 jest.mock("react-native-gesture-handler", () => {
 	// eslint-disable-next-line global-require
@@ -44,7 +60,11 @@ jest.mock("../../api/api.ts");
 
 describe("GoingHome", () => {
 	it("renders properly according to snapshot", () => {
-		const screen = render(<GoingHome />).toJSON();
+		const screen = render(
+			<Provider store={store}>
+				<GoingHome updateSettings={() => {}} />
+			</Provider>
+		).toJSON();
 		expect(screen).toMatchSnapshot();
 	});
 
@@ -55,7 +75,11 @@ describe("GoingHome", () => {
 
 		await act(async () => {
 			const screen = (
-				await create(<GoingHome settings={settings} />)
+				await create(
+					<Provider store={store}>
+						<GoingHome settings={settings} updateSettings={() => {}} />
+					</Provider>
+				)
 			).toJSON();
 			expect(screen).toMatchSnapshot();
 		});

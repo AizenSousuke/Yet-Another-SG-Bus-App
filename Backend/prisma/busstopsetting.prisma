@@ -6,8 +6,12 @@ model BusStopSetting {
     busStop   BusStop @relation(fields: [busStopId], references: [id], onDelete: Cascade)
     busStopId String  @db.ObjectId
 
-    // Services saved for the bus stop. If empty, show all bus services.
+    // Services explicitly tracked at this bus stop. trackingConfigured
+    // distinguishes "never toggled" (false: track every bus through the
+    // stop, busStopServices ignored) from an explicit choice (true:
+    // busStopServices is the exact tracked set, possibly empty = none).
     busStopServices BusStopService[]
+    trackingConfigured Boolean @default(false)
 
     settingSchemaGoingOut    SettingSchema? @relation("SettingsGoingOut", fields: [settingSchemaGoingOutId], references: [id])
     settingSchemaGoingHome   SettingSchema? @relation("SettingsGoingHome", fields: [settingSchemaGoingHomeId], references: [id])

@@ -2,6 +2,7 @@ import BusInformation from "../../components/BusInformation";
 import { fireEvent, render, waitFor } from "@testing-library/react-native";
 
 jest.mock("react-native/Libraries/Animated/NativeAnimatedHelper");
+jest.mock("../../api/api");
 
 describe("BusInformation", () => {
 	it("renders correctly", () => {

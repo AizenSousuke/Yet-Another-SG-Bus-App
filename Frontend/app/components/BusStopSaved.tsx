@@ -127,8 +127,7 @@ const BusStopSaved = ({
 				if (signal?.aborted) {
 					return;
 				}
-				console.warn(res.data);
-				setBusDetailsData(res.data);
+				setBusDetailsData(Array.isArray(res?.data) ? res.data : []);
 			})
 			.catch((error: any) => {
 				if (!signal?.aborted) {
@@ -228,6 +227,21 @@ const BusStopSaved = ({
 					<BusStop
 						busStopData={busStopData}
 						routeHoursByService={routeHoursByService}
+						trackedServiceNos={
+							Array.isArray(busDetailsData) &&
+							busDetailsData.length > 0
+								? busDetailsData
+										.filter(
+											(d: any) =>
+												d.tracked ??
+												d.isTracked ??
+												true
+										)
+										.map((d: any) =>
+											String(d.busService)
+										)
+								: undefined
+						}
 					/>
 				) : (
 					<Text style={AppStyles.busStopNoData}>No Data</Text>

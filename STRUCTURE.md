@@ -638,3 +638,49 @@ both, or the schema needs a sparse-index workaround. Stage 2 (separate change): 
   `start-online: node dist/server.js` (was `node server.js`, which never existed); root scripts and
   the `Procfile` were already repaired in G16. §7's older "broken root scripts / stale deploy"
   bullet predates these fixes.
+
+## 17. Implementation note (2026-12-14) — per-stop tracked buses
+
+Feature: each saved stop (Going Out/Home card → **⋮ → Track Buses**) lists every
+service through that stop with a Switch; toggling saves instantly
+(`POST|DELETE /api/me/settings/tracked-services`) and the card's arrivals list
+then shows only that stop's tracked buses (different stops track different sets).
+
+- **Semantics (`BusStopSetting.trackingConfigured`, new `@default(false)`):**
+  never toggled = track every bus through the stop (`busStopServices` ignored);
+  after any toggle the flag is `true` and `busStopServices` is the exact tracked
+  set (empty = none). Legacy rows with explicit services keep them (rows win).
+  Existing DBs need `yarn generate && yarn db`; see `ISSUES.md` items 1–6
+  (same stop in both directions, update-all wipe, concurrent-toggle race).
+- **Backend (`routes/api/me.ts`):** track/untrack share `syncTrackedService` —
+  validates settings/stop/**direction membership**/route/service (404s preserved,
+  wrong-direction stops now 404 instead of silently moving lists), computes the
+  effective set (materializing all stop services on first toggle), rewrites join
+  rows + flag in one `$transaction`. Both directions are idempotent 200s
+  (untrack of an untracked bus previously 404'd). Response shapes unchanged;
+  OpenAPI drift check passes.
+- **Backend (`routes/api/bus-stops.ts` GET `:code/tracked-services`):** flags are
+  now scoped to the requested stop only (previously aggregated across all stops
+  in the direction — tracking bus X at stop A flagged it at stop B), deduped by
+  service, `trackingConfigured` honoured.
+- **Frontend:** `TrackingOverlay` keeps an optimistic local copy (instant flip,
+  per-row disabled while saving, rollback + toast on error, parent refetch on
+  success); `TrackingBusDetails` Switch gains `disabled`/`testID`
+  (`tracking-switch-<serviceNo>`)/accessibility label. `BusStopSaved` passes the
+  tracked set to `BusStop` (`trackedServiceNos`; `undefined` = unfiltered for
+  Search/Location lists, `[]` = "No tracked buses arriving at this stop").
+  `app/api/api.ts` needed no changes (G15 surface already correct).
+- **Tests:** backend `me.test.ts` +8 (defaults-all-tracked, per-stop isolation,
+  untrack-all, idempotent track/untrack, wrong-direction 404, unknown-service
+  404, 401s; seed gained service 999 at both stops). FE: new
+  `BusStop.tracking.test.js` (filtering) + `TrackingOverlay.test.js`
+  (instant-save/optimistic/rollback); repaired pre-existing stale suites
+  (GoingOut/Home Provider, ModalAdder fake timers, BusStopSaved/BusInformation
+  native/API mocks, AsyncStorage mock, 7 stale snapshots) — see `ISSUES.md`.
+  Backend Jest now `maxWorkers: 1` (shared single test DB; parallel workers
+  corrupted fixtures), FE Jest `maxWorkers: 2` + `workerIdleMemoryLimit: 1GB`.
+- **Verified (2026-12-14):** Backend `tsc --noEmit` exit 0, full Jest
+  **15/15 suites, 156/156 tests**; Frontend `tsc --noEmit` exit 0, full Jest
+  **11/11 suites, 39/39 tests, 10/10 snapshots** (`--forceExit` for leaked
+  component timers); `check-api-drift.mjs` exit 0. No device/emulator run
+  (long-path worktree; see ISSUES.md #7).

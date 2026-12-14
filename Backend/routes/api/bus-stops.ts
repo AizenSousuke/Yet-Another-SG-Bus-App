@@ -106,30 +106,44 @@ router.get("/:code/tracked-services",
 				},
 			});
 
-			const trackedBuses = details?.settingsSchema ?
+			const directionStops = details?.settingsSchema ?
 				direction == "goingOut" ?
 					details.settingsSchema?.goingOut :
 					details.settingsSchema?.goingHome :
 				[];
 
-			const trackedServiceNos = trackedBuses.flatMap(s => s.busStopServices.map(b => b.busService.serviceNo));
+			// Tracked flags are scoped to THIS bus stop only (previously
+			// they were aggregated across every stop in the direction, so
+			// tracking a bus at one stop flagged it at all of them). A stop
+			// whose toggles were never touched (no explicit rows and
+			// trackingConfigured=false) tracks every bus through it; once
+			// toggled, busStopServices is the exact tracked set.
+			const stopSetting = directionStops.find(
+				s => s.busStop.busStopCode === code
+			);
+			const explicitServiceNos = stopSetting?.busStopServices.map(
+				b => b.busService.serviceNo
+			) ?? [];
+			const hasExplicitTracking = !!stopSetting &&
+				(stopSetting.trackingConfigured || explicitServiceNos.length > 0);
 
-			// Get the bus service number from the settings
-			const data: IBusStopBuses[] = busStopBuses.map(src => ({
-				busStopCode: src.busStopCode,
-				busService: src.serviceNo,
-				tracked: details == null ? true : trackedServiceNos.includes(src.serviceNo)
-			}));
-
-			if (details == null) {
-				return res.json({
-					msg: "All buses shown",
-					data: data
+			// One row per service at the stop (routes can repeat a service).
+			const seenServiceNos = new Set<string>();
+			const data: IBusStopBuses[] = [];
+			for (const src of busStopBuses) {
+				if (seenServiceNos.has(src.serviceNo)) {
+					continue;
+				}
+				seenServiceNos.add(src.serviceNo);
+				data.push({
+					busStopCode: src.busStopCode,
+					busService: src.serviceNo,
+					tracked: !hasExplicitTracking || explicitServiceNos.includes(src.serviceNo),
 				});
 			}
 
 			return res.json({
-				msg: "Some busses is shown",
+				msg: data.every(d => d.tracked) ? "All buses shown" : "Some busses is shown",
 				data: data
 			});
 		} catch (error) {
