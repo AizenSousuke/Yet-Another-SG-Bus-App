@@ -1,15 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Pressable, View, Text, SafeAreaView, ToastAndroid } from "react-native";
-import { Button, Card, Header, Overlay } from "react-native-elements";
+import { Button, Header, Overlay } from "react-native-elements";
 import AppStyles from "../../../assets/css/AppStyles";
 import TrackingBusDetails from "../TrackingBusDetails";
 import ColourScheme from "../../settings/colourScheme.json";
 import { ScrollView } from "react-native-gesture-handler";
 import { TrackBusAtBusStop, UntrackBusAtBusStop } from "../../api/api";
-
-// Type-only cast: installed react-native-elements types omit `children`
-// on CardProps, though Card renders children at runtime.
-const CardAny = Card as any;
 
 interface ITrackingOverlay {
 	trackingVisible: boolean;
@@ -161,13 +157,30 @@ const TrackingOverlay = ({
 						}
 						backgroundColor={ColourScheme.header}
 					/>
-					<CardAny containerStyle={{ flex: 1, margin: 0 }}>
-						<Card.Title>
+					{/* Plain flex column, not RNE Card: Card's inner wrapper
+					    hugs content height, collapsing the flex:1 list to 0
+					    (blank modal body, buttons at top). */}
+					<View style={{ flex: 1, backgroundColor: "white" }}>
+						<Text
+							style={{
+								alignSelf: "center",
+								fontWeight: "bold",
+								fontSize: 18,
+								marginTop: 10,
+							}}
+						>
 							Tracking these buses for this bus stop:
-						</Card.Title>
-						<Card.Divider />
+						</Text>
+						<View
+							style={{
+								height: 1,
+								backgroundColor: "#e3e3e3",
+								marginHorizontal: 10,
+								marginTop: 10,
+							}}
+						/>
 						<View style={{ flex: 1 }}>
-							<ScrollView>
+							<ScrollView style={{ flex: 1 }}>
 								{/* <Text>{JSON.stringify(busDetailsData)}</Text> */}
 								{localData.length > 0 ? (
 									localData.map(
@@ -239,7 +252,7 @@ const TrackingOverlay = ({
 								onPress={() => handleSave()}
 							/>
 						</View>
-					</CardAny>
+					</View>
 				</SafeAreaView>
 			</Overlay>
 		</Pressable>
