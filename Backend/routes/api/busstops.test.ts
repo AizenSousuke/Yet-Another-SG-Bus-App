@@ -1,4 +1,4 @@
-import bcrypt from "bcryptjs";
+﻿import bcrypt from "bcryptjs";
 
 // G15: migrated from the stale Mongoose-era suite to the Jest
 // global-setup DB + real server.ts. The /api/busstops mount keeps
@@ -104,6 +104,11 @@ describe("/api/busstops (unchanged routes)", () => {
 		);
 		expect(res.status).toBe(200);
 		expect(res.body.busStopsNearby.length).toBeGreaterThan(0);
+	});
+
+	it("GET /nearest without latitude/longitude is rejected (400)", async () => {
+		const res = await request(app).get("/api/busstops/nearest");
+		expect(res.status).toBe(400);
 	});
 
 	it("GET /search finds stops by term", async () => {

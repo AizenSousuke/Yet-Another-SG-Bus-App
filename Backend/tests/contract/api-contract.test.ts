@@ -312,7 +312,7 @@ describe("API contract: validation", () => {
 		expect(res.status).toBe(400);
 	});
 
-	it("POST /api/me/settings tracked-services with a bad direction -> 400", async () => {
+	it("POST /api/me/settings/tracked-services with a bad direction -> 400", async () => {
 		const res = await request(app)
 			.post("/api/me/settings/tracked-services")
 			.set("x-auth-token", "user-token")
