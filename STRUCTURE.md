@@ -634,3 +634,7 @@ both, or the schema needs a sparse-index workaround. Stage 2 (separate change): 
   `tests/ltaClient.test.ts`.
 - **Out of scope (separate efforts, unchanged):** Node/Expo upgrades — pins already moved past
   Node 18 (`engines >=22 <23`, `.nvmrc` 22.24.0); Expo SDK version untouched (Frontend).
+- **Deploy scripts (G16 follow-up, 2026-12-14):** `Backend/package.json` now has `build: tsc` and
+  `start-online: node dist/server.js` (was `node server.js`, which never existed); root scripts and
+  the `Procfile` were already repaired in G16. §7's older "broken root scripts / stale deploy"
+  bullet predates these fixes.
