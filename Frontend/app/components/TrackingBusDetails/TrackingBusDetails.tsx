@@ -8,6 +8,7 @@ const TrackingBusDetails = ({
 	busStopCode,
 	busService,
 	isTracked = true,
+	disabled = false,
 	setTrackingForBus,
 }: ITrackingBusDetailsData) => {
 	useEffect(() => {
@@ -41,6 +42,9 @@ const TrackingBusDetails = ({
 				style={{ flex: 1, marginLeft: 10 }}
 				color={ColorScheme.header}
 				value={isTracked}
+				disabled={disabled}
+				testID={`tracking-switch-${busService}`}
+				accessibilityLabel={`Track bus ${busService} at bus stop ${busStopCode}`}
 				onValueChange={(value) => {
 					void setTrackingForBus(busStopCode, busService, value);
 				}}

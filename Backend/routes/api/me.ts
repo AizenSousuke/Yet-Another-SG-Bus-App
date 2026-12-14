@@ -338,6 +338,167 @@ router.delete("/settings/bus-stops/:code",
 		}
 	});
 
+type TrackedSyncOutcome =
+	| { status: 200 }
+	| { status: 404; msg: string };
+
+/**
+ * Set one service's tracked state at one saved bus stop.
+ *
+ * The stop must be saved in the requested direction (a BusStopSetting row
+ * belongs to a single direction list). Toggling is a set-state sync: the
+ * effective tracked set is computed (never-toggled stops effectively track
+ * every service through the stop), the target is added/removed, and the
+ * explicit BusStopService rows + trackingConfigured flag are rewritten to
+ * match — so repeated track/untrack calls are idempotent 200s. Operates
+ * directly on the stop's join rows, so toggling can never move the stop
+ * between direction lists.
+ */
+async function syncTrackedService(args: {
+	userId: string;
+	code: string;
+	directionField: DirectionField;
+	serviceNo: string;
+	tracked: boolean;
+}): Promise<TrackedSyncOutcome> {
+	const { userId, code, directionField, serviceNo, tracked } = args;
+
+	const settings = await prisma.setting.findUnique({
+		where: { userId: userId },
+		include: {
+			settingsSchema: {
+				include: {
+					[directionField]: {
+						include: { busStop: true },
+					},
+				},
+			},
+		},
+	});
+
+	if (!settings) {
+		return { status: 404, msg: "Settings not found" };
+	}
+
+	const busStop = await prisma.busStop.findUnique({
+		where: { busStopCode: code },
+	});
+
+	if (!busStop) {
+		return { status: 404, msg: "Bus stop not found" };
+	}
+
+	const directionStops: any[] =
+		settings.settingsSchema?.[directionField] ?? [];
+	const stopSetting = directionStops.find(s => s.busStopId === busStop.id);
+
+	if (!stopSetting) {
+		const anywhere = await prisma.busStopSetting.findUnique({
+			where: {
+				busStopId_userId: { busStopId: busStop.id, userId: userId },
+			},
+		});
+		if (anywhere) {
+			return {
+				status: 404,
+				msg: `Bus stop not found in ${directionField} settings`,
+			};
+		}
+		return {
+			status: 404,
+			msg: "Bus stop setting not found. Please add the bus stop first.",
+		};
+	}
+
+	const busRoute = await prisma.busRoute.findFirst({
+		where: { busStopCode: code, serviceNo: serviceNo },
+	});
+
+	if (!busRoute) {
+		return { status: 404, msg: "Bus route not found" };
+	}
+
+	const busService = await prisma.busService.findFirst({
+		where: { serviceNo: serviceNo, direction: busRoute.direction },
+	});
+
+	if (!busService) {
+		return { status: 404, msg: "Bus service not found" };
+	}
+
+	// Resolve every service serving this stop to its BusService row, so a
+	// first toggle on a never-configured stop materializes the full set.
+	const routesAtStop = await prisma.busRoute.findMany({
+		where: { busStopCode: code },
+		select: { serviceNo: true, direction: true },
+	});
+	const serviceIdByNo = new Map<string, string>();
+	await Promise.all(
+		Array.from(new Map(routesAtStop.map(r => [r.serviceNo, r.direction])).entries())
+			.map(async ([routeServiceNo, routeDirection]) => {
+				const row = await prisma.busService.findFirst({
+					where: { serviceNo: routeServiceNo, direction: routeDirection },
+					select: { id: true },
+				});
+				if (row) {
+					serviceIdByNo.set(routeServiceNo, row.id);
+				}
+			})
+	);
+
+	const currentRows = await prisma.busStopService.findMany({
+		where: { busStopSettingId: stopSetting.id },
+		include: { busService: { select: { serviceNo: true } } },
+	});
+
+	const hasExplicit = stopSetting.trackingConfigured || currentRows.length > 0;
+	const effective = new Set<string>(
+		hasExplicit
+			? currentRows.map(r => r.busService.serviceNo)
+			: serviceIdByNo.keys()
+	);
+	if (tracked) {
+		effective.add(serviceNo);
+	} else {
+		effective.delete(serviceNo);
+	}
+
+	const desiredIds = Array.from(effective)
+		.map(serviceNoToTrack => serviceIdByNo.get(serviceNoToTrack))
+		.filter((id): id is string => !!id);
+	const currentIds = currentRows.map(r => r.busServiceId);
+	const idsToDelete = currentRows
+		.filter(r => !desiredIds.includes(r.busServiceId))
+		.map(r => r.id);
+	const idsToCreate = desiredIds.filter(id => !currentIds.includes(id));
+
+	const operations: any[] = [];
+	if (idsToDelete.length > 0) {
+		operations.push(
+			prisma.busStopService.deleteMany({ where: { id: { in: idsToDelete } } })
+		);
+	}
+	if (idsToCreate.length > 0) {
+		operations.push(
+			prisma.busStopService.createMany({
+				data: idsToCreate.map(busServiceId => ({
+					busStopSettingId: stopSetting.id,
+					busServiceId: busServiceId,
+				})),
+			})
+		);
+	}
+	operations.push(
+		prisma.busStopSetting.update({
+			where: { id: stopSetting.id },
+			data: { trackingConfigured: true },
+		})
+	);
+	await prisma.$transaction(operations);
+
+	return { status: 200 };
+}
+
 /**
  * Track a bus service at one of the authenticated user's saved bus stops.
  * Body: { code, direction: "goingOut" | "goingHome", serviceNo }.
@@ -347,155 +508,27 @@ router.post("/settings/tracked-services",
 	authMiddleware,
 	async (req: any, res) => {
 		try {
-		const code = req.body?.code;
-		const serviceNo = req.body?.serviceNo;
-		const userId = req.user.id;
-		const directionField = directionFromBody(req.body ?? {});
-		if (!directionField || typeof code !== "string" || !code || typeof serviceNo !== "string" || !serviceNo) {
-			return res.status(400).json({ msg: "direction, code and serviceNo are required" });
-		}
-		const settings = await prisma.setting.findUnique({
-			where: {
-				userId: userId
-			},
-			include: {
-				settingsSchema: {
-					include: {
-						[directionField]: {
-							include: {
-								busStop: true
-							}
-						}
-					}
-				}
+			const code = req.body?.code;
+			const serviceNo = req.body?.serviceNo;
+			const userId = req.user.id;
+			const directionField = directionFromBody(req.body ?? {});
+			if (!directionField || typeof code !== "string" || !code || typeof serviceNo !== "string" || !serviceNo) {
+				return res.status(400).json({ msg: "direction, code and serviceNo are required" });
 			}
-		});
-
-		if (!settings) {
-			return res.status(404).json({ msg: "Settings not found" });
-		}
-
-		const busStop = await prisma.busStop.findUnique({
-			where: {
-				busStopCode: code
-			}
-		});
-
-		if (!busStop) {
-			return res.status(404).json({ msg: "Bus stop not found" });
-		}
-
-		const busStopSetting = await prisma.busStopSetting.findUnique({
-			where: {
-				busStopId_userId: {
-					busStopId: busStop.id,
-					userId: userId
-				}
-			},
-			include: {
-				busStopServices: {
-					include: {
-						busService: true
-					}
-				}
-			}
-		});
-
-		if (!busStopSetting) {
-			return res.status(404).json({ msg: "Bus stop setting not found. Please add the bus stop first." });
-		}
-
-		const busRoute = await prisma.busRoute.findFirst({
-			where: {
-				busStopCode: code,
-				serviceNo: serviceNo
-			}
-		});
-
-		if (!busRoute) {
-			return res.status(404).json({ msg: "Bus route not found" });
-		}
-
-		const busService = await prisma.busService.findFirst({
-			where: {
+			const outcome = await syncTrackedService({
+				userId: userId,
+				code: code,
+				directionField: directionField,
 				serviceNo: serviceNo,
-				direction: busRoute.direction
-			}
-		});
-
-		if (!busService) {
-			return res.status(404).json({ msg: "Bus service not found" });
-		}
-
-		const existingBusStopService = await prisma.busStopService.findUnique({
-			where: {
-				busStopSettingId_busServiceId: {
-					busStopSettingId: busStopSetting.id,
-					busServiceId: busService.id,
-				},
-			},
-		});
-
-		var updatedSettings;
-
-		updatedSettings = await prisma.setting.update({
-				where: {
-					userId: userId
-				},
-				data: {
-					settingsSchema: {
-						update: {
-							[directionField]: {
-								upsert: {
-									where: {
-										busStopId_userId: {
-											busStopId: busStop.id,
-											userId: userId,
-										},
-									},
-									create: {
-										userId: userId,
-										busStop: {
-											connect: {
-												busStopCode: code,
-											},
-										},
-										busStopServices: {
-											create: {
-												busService: {
-													connect: {
-														id: busService.id
-													}
-												}
-											}
-										},
-									},
-									update: {
-										busStopServices: {
-											...(existingBusStopService
-												? { connect: { id: existingBusStopService.id } } // Avoid duplicate
-												: {
-													create: {
-														busService: { connect: { id: busService.id } },
-													},
-												}),
-										},
-										busStop: {
-											connect: {
-												busStopCode: code,
-											},
-										},
-									}
-								}
-							}
-						}
-					}
-				}
+				tracked: true,
 			});
-
-		return res
-			.status(200)
-			.json({
+			if (outcome.status !== 200) {
+				return res.status(outcome.status).json({ msg: outcome.msg });
+			}
+			const updatedSettings = await prisma.setting.findUnique({
+				where: { userId: userId },
+			});
+			return res.status(200).json({
 				msg: "Successfully updated tracked buses at bus stop",
 				settings: updatedSettings
 			});
@@ -513,133 +546,27 @@ router.delete("/settings/tracked-services/:serviceNo",
 	authMiddleware,
 	async (req: any, res) => {
 		try {
-		const serviceNo = req.params.serviceNo;
-		const code = req.query?.code;
-		const userId = req.user.id;
-		const directionField = directionFromQuery(req.query ?? {});
-		if (!directionField || typeof code !== "string" || !code || typeof serviceNo !== "string" || !serviceNo) {
-			return res.status(400).json({ msg: "direction, code and serviceNo are required" });
-		}
-		const settings = await prisma.setting.findUnique({
-			where: {
-				userId: userId
-			},
-			include: {
-				settingsSchema: {
-					include: {
-						[directionField]: {
-							include: {
-								busStop: true
-							}
-						}
-					}
-				}
+			const serviceNo = req.params.serviceNo;
+			const code = req.query?.code;
+			const userId = req.user.id;
+			const directionField = directionFromQuery(req.query ?? {});
+			if (!directionField || typeof code !== "string" || !code || typeof serviceNo !== "string" || !serviceNo) {
+				return res.status(400).json({ msg: "direction, code and serviceNo are required" });
 			}
-		});
-
-		if (!settings) {
-			return res.status(404).json({ msg: "Settings not found" });
-		}
-
-		const busStop = await prisma.busStop.findUnique({
-			where: {
-				busStopCode: code
-			}
-		});
-
-		if (!busStop) {
-			return res.status(404).json({ msg: "Bus stop not found" });
-		}
-
-		const busStopSetting = await prisma.busStopSetting.findUnique({
-			where: {
-				busStopId_userId: {
-					busStopId: busStop.id,
-					userId: userId
-				}
-			},
-			include: {
-				busStopServices: {
-					include: {
-						busService: true
-					}
-				}
-			}
-		});
-
-		if (!busStopSetting) {
-			return res.status(404).json({ msg: "Bus stop setting not found. Please add the bus stop first." });
-		}
-
-		const busRoute = await prisma.busRoute.findFirst({
-			where: {
-				busStopCode: code,
-				serviceNo: serviceNo
-			}
-		});
-
-		if (!busRoute) {
-			return res.status(404).json({ msg: "Bus route not found" });
-		}
-
-		const busService = await prisma.busService.findFirst({
-			where: {
+			const outcome = await syncTrackedService({
+				userId: userId,
+				code: code,
+				directionField: directionField,
 				serviceNo: serviceNo,
-				direction: busRoute.direction
-			}
-		});
-
-		if (!busService) {
-			return res.status(404).json({ msg: "Bus service not found" });
-		}
-
-		const existingBusStopService = await prisma.busStopService.findUnique({
-			where: {
-				busStopSettingId_busServiceId: {
-					busStopSettingId: busStopSetting.id,
-					busServiceId: busService.id,
-				},
-			},
-		});
-
-		var updatedSettings;
-
-		if (!existingBusStopService) {
-			return res.status(404).json({ msg: "Bus service might already have been untracked" });
-		}
-
-		updatedSettings = await prisma.setting.update({
-				where: {
-					userId: userId
-				},
-				data: {
-					settingsSchema: {
-						update: {
-							[directionField]: {
-								update: {
-									where: {
-										busStopId_userId: {
-											busStopId: busStop.id,
-											userId: userId,
-										},
-									},
-									data: {
-										busStopServices: {
-											delete: {
-												id: existingBusStopService.id
-											}
-										}
-									}
-								}
-							}
-						}
-					}
-				}
+				tracked: false,
 			});
-
-		return res
-			.status(200)
-			.json({
+			if (outcome.status !== 200) {
+				return res.status(outcome.status).json({ msg: outcome.msg });
+			}
+			const updatedSettings = await prisma.setting.findUnique({
+				where: { userId: userId },
+			});
+			return res.status(200).json({
 				msg: "Successfully updated untracked buses at bus stop",
 				settings: updatedSettings
 			});

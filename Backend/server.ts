@@ -4,7 +4,7 @@ import crypto from "crypto";
 const app = express();
 import cors from "cors";
 import helmet from "helmet";
-import { rateLimit } from "express-rate-limit";
+import { createApiLimiters } from "./util/rateLimit";
 import session from "express-session";
 import cookieParser from "cookie-parser";
 import compression from "compression";
@@ -63,6 +63,11 @@ const FacebookStrategy = require("passport-facebook").Strategy;
 
 // Express hardening
 app.disable("x-powered-by");
+// No auto-generated ETags: the RN client's networking layer answers
+// conditional GETs with body-less 304s, which axios surfaces as empty
+// bodies and the app mistakes for empty payloads (wiping tracked
+// flags/settings). The arrivals endpoint sets its own ETag explicitly.
+app.disable("etag");
 app.set("trust proxy", 1);
 // Express 5 changed the default query parser from 'extended' (qs) to
 // 'simple'. Pin 'extended' so query parsing stays byte-identical to
@@ -198,14 +203,10 @@ app.use(
 	)
 );
 
-// Rate limit all API routes
-const apiLimiter = rateLimit({
-	windowMs: 60 * 1000,
-	limit: 100,
-	standardHeaders: true,
-	legacyHeaders: false,
-});
-app.use("/api", apiLimiter);
+// Rate limit API routes by method class: generous for the app's read
+// polling, strict for writes (see util/rateLimit.ts).
+const [apiReadLimiter, apiWriteLimiter] = createApiLimiters();
+app.use("/api", apiReadLimiter, apiWriteLimiter);
 
 // Passport.js
 app.use(passport.initialize());

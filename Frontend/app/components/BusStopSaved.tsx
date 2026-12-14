@@ -127,8 +127,11 @@ const BusStopSaved = ({
 				if (signal?.aborted) {
 					return;
 				}
-				console.warn(res.data);
-				setBusDetailsData(res.data);
+				// A non-array payload (e.g. body-less 304) must not wipe
+				// previously fetched tracked flags.
+				if (Array.isArray(res?.data)) {
+					setBusDetailsData(res.data);
+				}
 			})
 			.catch((error: any) => {
 				if (!signal?.aborted) {
@@ -143,6 +146,15 @@ const BusStopSaved = ({
 		(async () => await getBusStopData(controller.signal))();
 		return () => controller.abort();
 	}, [code, refreshKey]);
+
+	// Refresh tracked flags when the tracking modal opens, in case the
+	// mount/interval fetch failed (401/network) and the modal would
+	// otherwise open empty until the next interval tick.
+	useEffect(() => {
+		if (trackingVisible) {
+			void getBusStopData();
+		}
+	}, [trackingVisible]);
 
 	useEffect(() => {
 		let controller: AbortController | null = null;
@@ -228,6 +240,21 @@ const BusStopSaved = ({
 					<BusStop
 						busStopData={busStopData}
 						routeHoursByService={routeHoursByService}
+						trackedServiceNos={
+							Array.isArray(busDetailsData) &&
+							busDetailsData.length > 0
+								? busDetailsData
+										.filter(
+											(d: any) =>
+												d.tracked ??
+												d.isTracked ??
+												true
+										)
+										.map((d: any) =>
+											String(d.busService)
+										)
+								: undefined
+						}
 					/>
 				) : (
 					<Text style={AppStyles.busStopNoData}>No Data</Text>

@@ -30,7 +30,7 @@ const future = () => new Date(Date.now() + 60 * 60 * 1000);
 
 async function cleanup() {
 	await prisma.busStopService.deleteMany({
-		where: { busService: { serviceNo: "888" } },
+		where: { busService: { serviceNo: { in: ["888", "999"] } } },
 	});
 	await prisma.busStopSetting.deleteMany({
 		where: { busStop: { busStopCode: { in: STOP_CODES } } },
@@ -45,8 +45,8 @@ async function cleanup() {
 		await prisma.setting.deleteMany({ where: { userId: { in: userIds } } });
 		await prisma.authToken.deleteMany({ where: { userId: { in: userIds } } });
 	}
-	await prisma.busRoute.deleteMany({ where: { serviceNo: "888" } });
-	await prisma.busService.deleteMany({ where: { serviceNo: "888" } });
+	await prisma.busRoute.deleteMany({ where: { serviceNo: { in: ["888", "999"] } } });
+	await prisma.busService.deleteMany({ where: { serviceNo: { in: ["888", "999"] } } });
 	await prisma.busStop.deleteMany({ where: { busStopCode: { in: STOP_CODES } } });
 	await prisma.user.deleteMany({ where: { email: { in: EMAILS } } });
 }
@@ -127,6 +127,40 @@ beforeAll(async () => {
 			sun_firstBus: "07:00",
 			sun_lastBus: "22:00",
 		},
+	});
+	// Per-stop tracking feature tests: a second service (999) serving both
+	// stops, plus 888 at 88889, so stops can track different subsets.
+	await prisma.busService.create({
+		data: {
+			serviceNo: "999",
+			operator: "TEST",
+			direction: 1,
+			category: "TRUNK",
+			originCode: "88889",
+			destinationCode: "88888",
+			am_peak_freq: "5",
+			am_offpeak_freq: "10",
+			pm_peak_freq: "5",
+			pm_offpeak_freq: "10",
+			loopDesc: "Test Loop 999",
+		},
+	});
+	const route = (serviceNo: string, busStopCode: string, stopSequence: number) => ({
+		serviceNo,
+		operator: "TEST",
+		direction: 1,
+		stopSequence,
+		busStopCode,
+		distance: 0.5,
+		wd_firstBus: "06:00",
+		wd_lastBus: "23:00",
+		sat_firstBus: "06:30",
+		sat_lastBus: "23:00",
+		sun_firstBus: "07:00",
+		sun_lastBus: "22:00",
+	});
+	await prisma.busRoute.createMany({
+		data: [route("999", "88888", 2), route("888", "88889", 1), route("999", "88889", 2)],
 	});
 });
 
@@ -233,6 +267,122 @@ describe("G15 tracked-services", () => {
 			.get("/api/bus-stops/88888/tracked-services")
 			.set("x-auth-token", token);
 		expect(res.status).toBe(400);
+	});
+
+	it("conditional GET (If-None-Match) still returns the body, never a body-less 304", async () => {
+		// The RN client's networking layer revalidates with ETags; a 304
+		// arrives there with an empty body, wiping tracked data in the
+		// app. The API must not emit auto ETags (arrivals sets its own
+		// explicitly and is unaffected).
+		const first = await request(app)
+			.get("/api/bus-stops/88888/tracked-services?direction=goingOut")
+			.set("x-auth-token", token);
+		expect(first.status).toBe(200);
+		expect(first.body.data.length).toBeGreaterThan(0);
+
+		const second = await request(app)
+			.get("/api/bus-stops/88888/tracked-services?direction=goingOut")
+			.set("x-auth-token", token)
+			.set("If-None-Match", first.headers.etag ?? '"does-not-matter"');
+		expect(second.status).toBe(200);
+		expect(second.body.data.length).toBeGreaterThan(0);
+	});
+});
+
+describe("per-stop tracked buses (settings toggles)", () => {
+	const trackedMap = async (code: string, direction = "goingOut") => {
+		const res = await request(app)
+			.get(`/api/bus-stops/${code}/tracked-services?direction=${direction}`)
+			.set("x-auth-token", token);
+		expect(res.status).toBe(200);
+		return Object.fromEntries(
+			res.body.data.map((d: any) => [d.busService, d.tracked])
+		) as Record<string, boolean>;
+	};
+
+	const untrack = (serviceNo: string, code: string, direction = "goingOut") =>
+		request(app)
+			.delete(`/api/me/settings/tracked-services/${serviceNo}?code=${code}&direction=${direction}`)
+			.set("x-auth-token", token);
+
+	const track = (serviceNo: string, code: string, direction = "goingOut") =>
+		request(app)
+			.post("/api/me/settings/tracked-services")
+			.set("x-auth-token", token)
+			.send({ code, direction, serviceNo });
+
+	it("a newly saved stop defaults to tracking every bus through it", async () => {
+		// Move 88889 out of goingHome first (a stop lives in one list), then
+		// save both stops to goingOut with no explicit tracked services.
+		const del = await request(app)
+			.delete("/api/me/settings/bus-stops/88889?direction=goingHome")
+			.set("x-auth-token", token);
+		expect(del.status).toBe(200);
+		const put = await request(app)
+			.put("/api/me/settings")
+			.set("x-auth-token", token)
+			.send({ goingOut: ["88888", "88889"], goingHome: [] });
+		expect(put.status).toBe(200);
+
+		expect(await trackedMap("88888")).toEqual({ "888": true, "999": true });
+		expect(await trackedMap("88889")).toEqual({ "888": true, "999": true });
+	});
+
+	it("untracking is per-stop: the other stop keeps its own buses", async () => {
+		const res = await untrack("999", "88888");
+		expect(res.status).toBe(200);
+
+		expect(await trackedMap("88888")).toEqual({ "888": true, "999": false });
+		// Regression: tracked flags must not leak across stops in the list.
+		expect(await trackedMap("88889")).toEqual({ "888": true, "999": true });
+	});
+
+	it("untracking every bus at a stop leaves none tracked there", async () => {
+		const res = await untrack("888", "88888");
+		expect(res.status).toBe(200);
+
+		expect(await trackedMap("88888")).toEqual({ "888": false, "999": false });
+		expect(await trackedMap("88889")).toEqual({ "888": true, "999": true });
+	});
+
+	it("untracking an already-untracked bus is idempotent (200)", async () => {
+		const res = await untrack("999", "88888");
+		expect(res.status).toBe(200);
+		expect(await trackedMap("88888")).toEqual({ "888": false, "999": false });
+	});
+
+	it("tracking is idempotent and services are listed once per stop", async () => {
+		expect((await track("999", "88889")).status).toBe(200);
+		expect((await track("999", "88889")).status).toBe(200);
+
+		const res = await request(app)
+			.get("/api/bus-stops/88889/tracked-services?direction=goingOut")
+			.set("x-auth-token", token);
+		expect(res.status).toBe(200);
+		const serviceNos = res.body.data.map((d: any) => d.busService);
+		expect(new Set(serviceNos).size).toBe(serviceNos.length);
+		expect(await trackedMap("88889")).toEqual({ "888": true, "999": true });
+	});
+
+	it("tracking a bus at a stop that is not in that direction is 404", async () => {
+		// 88888 is only in goingOut for this user.
+		const res = await track("888", "88888", "goingHome");
+		expect(res.status).toBe(404);
+	});
+
+	it("tracking a bus that does not serve the stop is 404", async () => {
+		const res = await track("777", "88888");
+		expect(res.status).toBe(404);
+	});
+
+	it("tracking/untracking without a token is 401", async () => {
+		const post = await request(app)
+			.post("/api/me/settings/tracked-services")
+			.send({ code: "88888", direction: "goingOut", serviceNo: "888" });
+		expect(post.status).toBe(401);
+		const del = await request(app)
+			.delete("/api/me/settings/tracked-services/888?code=88888&direction=goingOut");
+		expect(del.status).toBe(401);
 	});
 });
 

@@ -5,6 +5,12 @@ process.env.SUPPRESS_NO_CONFIG_WARNING =
 
 module.exports = {
 	preset: "ts-jest",
+	// Global setup provisions ONE in-memory replica set shared by all
+	// workers (single DATABASE_URL), and some suites truncate whole
+	// collections or assert global counts — parallel workers corrupt each
+	// other's fixtures (e.g. me.test.ts vs prismaSingleton.integration).
+	// Serial execution keeps the shared-DB suites deterministic.
+	maxWorkers: 1,
 	testEnvironment: "node",
 	coveragePathIgnorePatterns: ["/node_modules/"],
 	// transform: {

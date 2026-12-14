@@ -10,9 +10,13 @@ import { GetBusStopByCode } from "../api/api";
 const BusStop = ({
 	busStopData,
 	routeHoursByService,
+	trackedServiceNos,
 }: {
 	busStopData: any;
 	routeHoursByService?: Record<string, any>;
+	// When given (saved stops only), only these services are shown;
+	// undefined means no filtering (search/location lists show all).
+	trackedServiceNos?: string[];
 }) => {
 	const [busStopLocation, setBusStopLocation] = useState({ Location: [] });
 
@@ -41,14 +45,22 @@ const BusStop = ({
 	const sortedServices = [...services].sort((a: any, b: any) =>
 		String(a.ServiceNo).localeCompare(String(b.ServiceNo))
 	);
+	const visibleServices =
+		trackedServiceNos === undefined
+			? sortedServices
+			: sortedServices.filter((service: any) =>
+					trackedServiceNos.includes(String(service.ServiceNo))
+			  );
 
 	return (
 		<View style={AppStyles.busStop}>
 			{busStopData != null ? (
 				sortedServices.length === 0 ? (
 					<Text>No buses in operation</Text>
+				) : visibleServices.length === 0 ? (
+					<Text>No tracked buses arriving at this stop</Text>
 				) : (
-					sortedServices.map((service: any, key: number) => {
+					visibleServices.map((service: any, key: number) => {
 						const serviceKey = service?.ServiceNo
 							? `${service.ServiceNo}-${
 									service.NextBus?.OriginCode ?? ""

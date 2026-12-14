@@ -3,7 +3,6 @@ import { createStackNavigator } from "@react-navigation/stack";
 import React, { useEffect, useState } from "react";
 import { Linking, ToastAndroid } from "react-native";
 import {
-	GetSettings,
 	CheckTokenExpiry,
 	ExchangeAuthCode,
 	SetInterceptorsForAxiosInstance,
@@ -21,14 +20,8 @@ import {
 	loggedIn,
 	setToken,
 } from "./app/redux/features/homePage/homePageSlice";
-import {
-	addBusStopBus,
-	emptyBusStop,
-} from "./app/redux/features/busStops/busStopsSlice";
-import { Direction } from "./app/classes/Enums";
+import { rehydrateSettingsFromDb } from "./app/redux/features/busStops/rehydrateSettings";
 import { useSelector } from "react-redux";
-import { ISettingsSchema } from "./app/interfaces/ISetting";
-import { IBusStopSetting } from "./app/interfaces/IBusStopSetting";
 
 const Stack = createStackNavigator();
 
@@ -107,10 +100,12 @@ const App = () => {
 	};
 
 	const _loadSettings = async (token: string) => {
-		if (goingHome === null || goingOut === null) {
-			console.log("Loading settings");
-			await _getData(token);
-		}
+		// Always rehydrate from the DB on startup. The previous null-gate
+		// never fired (slice initial state is []), so persisted local
+		// lists silently diverged from backend state. _getData replaces
+		// the lists wholesale, falling back to the persisted lists only
+		// when the fetch itself fails.
+		await _getData(token);
 	};
 
 	const _handleURL = async (event: any) => {
@@ -164,62 +159,25 @@ const App = () => {
 	};
 
 	const _getData = async (token: string | null = null) => {
-		try {
-			const res = await GetSettings(token ?? authToken);
-			var settings: ISettingsSchema | null = res?.settings?.settingsSchema;
-			if (settings) {
-				const goingHome: IBusStopSetting[] = settings.goingHome;
-				const goingOut: IBusStopSetting[] = settings.goingOut;
-				goingOut.forEach((busStop) => {
-					store.dispatch(
-						addBusStopBus({
-							direction: Direction.GoingOut,
-							busStopCode: busStop.busStop.busStopCode,
-						})
-					);
-				});
-				goingHome.forEach((busStop) => {
-					store.dispatch(
-						addBusStopBus({
-							direction: Direction.GoingHome,
-							busStopCode: busStop.busStop.busStopCode,
-						})
-					);
-				});
-				if (res?.msg) {
-					ToastAndroid.show(res.msg, ToastAndroid.SHORT);
-				}
-			} else {
-				console.error("No Settings in method _getData");
-				store.dispatch(
-					emptyBusStop({
-						direction: Direction.GoingHome,
-					})
-				);
-				store.dispatch(
-					emptyBusStop({
-						direction: Direction.GoingOut,
-					})
-				);
-				if (res?.msg) {
-					ToastAndroid.show(res.msg, ToastAndroid.SHORT);
-				}
-			}
-		} catch (error: any) {
-			console.error(error);
-			if (error?.response?.status === 401) {
-				await clearStoredToken();
-				store.dispatch(setToken(null));
-				store.dispatch(loggedIn(false));
-				ToastAndroid.show("Please re-login.", ToastAndroid.SHORT);
-			} else {
-				// Preserve the existing bus stop lists on failure.
-				ToastAndroid.show(
-					"Failed to get settings",
-					ToastAndroid.SHORT
-				);
-			}
+		// DB is the source of truth: lists are replaced wholesale (stale
+		// locally-persisted stops are dropped). On fetch failure the
+		// persisted lists are kept as the offline fallback; a 401 logs
+		// the user out as before.
+		const { status, msg } = await rehydrateSettingsFromDb({
+			token: token ?? authToken,
+			dispatch: (action: any) => store.dispatch(action),
+		});
+		if (status === "unauthorized") {
+			await clearStoredToken();
+			store.dispatch(setToken(null));
+			store.dispatch(loggedIn(false));
+			ToastAndroid.show("Please re-login.", ToastAndroid.SHORT);
+		} else if (status === "error") {
+			ToastAndroid.show("Failed to get settings", ToastAndroid.SHORT);
+		} else if (status === "empty" && msg) {
+			ToastAndroid.show(msg, ToastAndroid.SHORT);
 		}
+		// "db": lists silently replaced with DB state.
 	};
 
 	const updateToken = async (token: string | null = null) => {
