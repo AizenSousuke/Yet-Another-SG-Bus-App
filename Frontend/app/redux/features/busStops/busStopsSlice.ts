@@ -86,6 +86,12 @@ export const BusStopsSlice = createSlice({
             // Resets the bus stops at the given direction
             state[currentDirection] = [];
         },
+        setBusStops: (state, action) => {
+            // Replace both lists wholesale (DB rehydration): stops that
+            // only exist in persisted local state must disappear.
+            state.goingOut = action.payload.goingOut ?? [];
+            state.goingHome = action.payload.goingHome ?? [];
+        },
         goingOut: (state, action) => {
             state.goingOut = action.payload;
         },
@@ -110,4 +116,4 @@ export const BusStopsSlice = createSlice({
     }
 });
 
-export const { addBusStopBus, removeBusStopBus, emptyBusStop } = BusStopsSlice.actions;
+export const { addBusStopBus, removeBusStopBus, emptyBusStop, setBusStops } = BusStopsSlice.actions;

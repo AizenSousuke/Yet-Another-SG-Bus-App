@@ -690,3 +690,25 @@ track different sets).
   **11/11 suites, 39/39 tests, 10/10 snapshots** (`--forceExit` for leaked
   component timers); `check-api-drift.mjs` exit 0. No device/emulator run
   (long-path worktree; see ISSUES.md #7).
+
+## 18. Implementation note (2026-12-14) — DB-truth settings rehydration
+
+Startup hydration (§4.1 nuance) fixed: `_loadSettings` previously fetched only
+when a direction list was `null` (slice initial state is `[]`, so it never
+fired with persisted state), and `_getData` merged with append-only
+`addBusStopBus`, so locally-persisted stops absent from the DB (e.g. after a
+reseed or fresh login) lingered forever and then failed tracked-bus saves with
+"Bus stop setting not found".
+
+- **`rehydrateSettingsFromDb`** (`app/redux/features/busStops/rehydrateSettings.ts`):
+  fetches `GET /me/settings` and dispatches the new `setBusStops` replace-reducer
+  with normalized lists (dedupe by stop/service, tracked services preserved).
+  `settings: null` clears both lists; network/5xx keeps persisted lists
+  (offline fallback); 401 keeps previous logout behaviour in `App.tsx`.
+- **`App.tsx`:** `_loadSettings` now always rehydrates after a valid-token
+  check; login (`_handleURL`), `SettingsProvider.updateSettings`, and
+  Search/Location `beforeRemove` all flow through the same replace path.
+  Success is silent; empty/error/401 keep their toasts.
+- Tests: `rehydrateSettings.test.ts` (8) covering replace/clear/error/401,
+  normalization, and stale-stop removal through the real reducer. Verified:
+  FE `tsc` exit 0, full Jest **12/12 suites, 50/50 tests**.
