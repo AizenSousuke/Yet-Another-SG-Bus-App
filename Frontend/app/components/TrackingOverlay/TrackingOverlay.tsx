@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, View, Text, SafeAreaView, ToastAndroid } from "react-native";
 import { Button, Card, Header, Overlay } from "react-native-elements";
 import AppStyles from "../../../assets/css/AppStyles";
@@ -47,20 +47,31 @@ const TrackingOverlay = ({
 		d.tracked ?? d.isTracked ?? true;
 
 	// Snapshot at mount (the parent only mounts this while open): the
-	// baseline for the save-on-close diff. Later prop updates (the parent
-	// refetches on an interval) must not clobber edits made in the modal.
-	const [initialData] = useState(busDetailsData);
+	// baseline for the save diff. The tracked data may only arrive after
+	// opening (parent fetches on mount/interval), so keep following prop
+	// updates until the user edits — then stop, so refetches never
+	// clobber pending toggles.
+	const [initialData, setInitialData] = useState(busDetailsData);
 	const [localData, setLocalData] =
 		useState<ITrackingBusDetailsData[]>(busDetailsData);
 	const [isSaving, setIsSaving] = useState(false);
+	const editedRef = useRef(false);
 
-	// Local-only flip: nothing is saved until the modal closes.
+	useEffect(() => {
+		if (!editedRef.current) {
+			setLocalData(busDetailsData);
+			setInitialData(busDetailsData);
+		}
+	}, [busDetailsData]);
+
+	// Local-only flip: nothing is saved until OK.
 	// Thread the per-item bus stop (and its service) through the
 	// callback so the correct stop is tracked/untracked per row.
 	const setTrackingForBus = (
 		item: ITrackingBusDetailsData,
 		tracked: boolean
 	) => {
+		editedRef.current = true;
 		setLocalData((prev) =>
 			prev.map((d) =>
 				d.busStopCode === item.busStopCode &&

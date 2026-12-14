@@ -46,6 +46,49 @@ const renderOverlay = (onTrackingChanged = jest.fn()) => {
 	return { ...utils, setTrackingVisible, pressOk, pressCancel, pressBackdrop };
 };
 
+describe("TrackingOverlay data arrival after open", () => {
+	beforeEach(() => {
+		jest.spyOn(console, "log").mockImplementation(() => {});
+	});
+	afterEach(() => {
+		jest.restoreAllMocks();
+	});
+
+	const overlay = (data) => (
+		<TrackingOverlay
+			trackingVisible={true}
+			setTrackingVisible={jest.fn()}
+			busDetailsData={data}
+			direction="goingOut"
+			code="88888"
+		/>
+	);
+
+	it("populates when the tracked data arrives after opening, before any edit", async () => {
+		const { rerender, getByTestId, queryByText } = render(overlay([]));
+		expect(queryByText("No Bus Services")).toBeTruthy();
+
+		rerender(overlay(busDetailsData));
+
+		expect(getByTestId("tracking-switch-888")).toBeTruthy();
+		expect(getByTestId("tracking-switch-999").props.value).toBe(false);
+	});
+
+	it("does not clobber edits when the parent refetches while open", async () => {
+		const { rerender, getByTestId } = render(overlay(busDetailsData));
+
+		await act(async () => {
+			fireEvent(getByTestId("tracking-switch-888"), "onValueChange", false);
+		});
+		expect(getByTestId("tracking-switch-888").props.value).toBe(false);
+
+		// Interval refetch delivers the pre-edit data again.
+		rerender(overlay(busDetailsData));
+
+		expect(getByTestId("tracking-switch-888").props.value).toBe(false);
+	});
+});
+
 describe("TrackingOverlay toggles (OK saves, Cancel discards)", () => {
 	beforeEach(() => {
 		jest.clearAllMocks();

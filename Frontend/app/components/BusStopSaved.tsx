@@ -143,6 +143,15 @@ const BusStopSaved = ({
 		return () => controller.abort();
 	}, [code, refreshKey]);
 
+	// Refresh tracked flags when the tracking modal opens, in case the
+	// mount/interval fetch failed (401/network) and the modal would
+	// otherwise open empty until the next interval tick.
+	useEffect(() => {
+		if (trackingVisible) {
+			void getBusStopData();
+		}
+	}, [trackingVisible]);
+
 	useEffect(() => {
 		let controller: AbortController | null = null;
 		const interval = setInterval(() => {
