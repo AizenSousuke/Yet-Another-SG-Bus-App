@@ -63,6 +63,11 @@ const FacebookStrategy = require("passport-facebook").Strategy;
 
 // Express hardening
 app.disable("x-powered-by");
+// No auto-generated ETags: the RN client's networking layer answers
+// conditional GETs with body-less 304s, which axios surfaces as empty
+// bodies and the app mistakes for empty payloads (wiping tracked
+// flags/settings). The arrivals endpoint sets its own ETag explicitly.
+app.disable("etag");
 app.set("trust proxy", 1);
 // Express 5 changed the default query parser from 'extended' (qs) to
 // 'simple'. Pin 'extended' so query parsing stays byte-identical to

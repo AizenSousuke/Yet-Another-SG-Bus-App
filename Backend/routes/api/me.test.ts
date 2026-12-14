@@ -268,6 +268,25 @@ describe("G15 tracked-services", () => {
 			.set("x-auth-token", token);
 		expect(res.status).toBe(400);
 	});
+
+	it("conditional GET (If-None-Match) still returns the body, never a body-less 304", async () => {
+		// The RN client's networking layer revalidates with ETags; a 304
+		// arrives there with an empty body, wiping tracked data in the
+		// app. The API must not emit auto ETags (arrivals sets its own
+		// explicitly and is unaffected).
+		const first = await request(app)
+			.get("/api/bus-stops/88888/tracked-services?direction=goingOut")
+			.set("x-auth-token", token);
+		expect(first.status).toBe(200);
+		expect(first.body.data.length).toBeGreaterThan(0);
+
+		const second = await request(app)
+			.get("/api/bus-stops/88888/tracked-services?direction=goingOut")
+			.set("x-auth-token", token)
+			.set("If-None-Match", first.headers.etag ?? '"does-not-matter"');
+		expect(second.status).toBe(200);
+		expect(second.body.data.length).toBeGreaterThan(0);
+	});
 });
 
 describe("per-stop tracked buses (settings toggles)", () => {

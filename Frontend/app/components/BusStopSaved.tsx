@@ -127,7 +127,11 @@ const BusStopSaved = ({
 				if (signal?.aborted) {
 					return;
 				}
-				setBusDetailsData(Array.isArray(res?.data) ? res.data : []);
+				// A non-array payload (e.g. body-less 304) must not wipe
+				// previously fetched tracked flags.
+				if (Array.isArray(res?.data)) {
+					setBusDetailsData(res.data);
+				}
 			})
 			.catch((error: any) => {
 				if (!signal?.aborted) {
