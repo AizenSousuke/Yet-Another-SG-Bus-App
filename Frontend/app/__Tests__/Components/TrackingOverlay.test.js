@@ -118,7 +118,13 @@ describe("TrackingOverlay toggles (save on close)", () => {
 
 	it("keeps the modal open with edits intact when the save on close fails", async () => {
 		UntrackBusAtBusStop.mockImplementationOnce(() =>
-			Promise.reject(new Error("network down"))
+			Promise.reject({
+				response: {
+					data: {
+						msg: "Bus stop setting not found. Please add the bus stop first.",
+					},
+				},
+			})
 		);
 		const onTrackingChanged = jest.fn();
 		const { getByTestId, setTrackingVisible, closeModal } =
@@ -129,8 +135,12 @@ describe("TrackingOverlay toggles (save on close)", () => {
 		});
 		await closeModal();
 
-		// Failed save: warned, still open, edit retained for a retry.
-		expect(ToastAndroid.show).toHaveBeenCalled();
+		// Failed save: the server's reason is shown, still open, edit
+		// retained for a retry.
+		expect(ToastAndroid.show).toHaveBeenCalledWith(
+			"Bus stop setting not found. Please add the bus stop first.",
+			ToastAndroid.SHORT
+		);
 		expect(setTrackingVisible).not.toHaveBeenCalledWith(false);
 		expect(onTrackingChanged).not.toHaveBeenCalled();
 		expect(getByTestId("tracking-switch-888").props.value).toBe(false);

@@ -110,8 +110,13 @@ const TrackingOverlay = ({
 				}
 			}
 		} catch (error) {
+			// Surface the server's reason (e.g. stop not saved backend-side)
+			// when there is one; network failures have no response msg.
+			const serverMsg = (error as any)?.response?.data?.msg;
 			ToastAndroid.show(
-				"Failed to save tracked buses",
+				typeof serverMsg === "string" && serverMsg
+					? serverMsg
+					: "Failed to save tracked buses",
 				ToastAndroid.SHORT
 			);
 			setIsSaving(false);
