@@ -4,7 +4,7 @@ import crypto from "crypto";
 const app = express();
 import cors from "cors";
 import helmet from "helmet";
-import { rateLimit } from "express-rate-limit";
+import { createApiLimiters } from "./util/rateLimit";
 import session from "express-session";
 import cookieParser from "cookie-parser";
 import compression from "compression";
@@ -198,14 +198,10 @@ app.use(
 	)
 );
 
-// Rate limit all API routes
-const apiLimiter = rateLimit({
-	windowMs: 60 * 1000,
-	limit: 100,
-	standardHeaders: true,
-	legacyHeaders: false,
-});
-app.use("/api", apiLimiter);
+// Rate limit API routes by method class: generous for the app's read
+// polling, strict for writes (see util/rateLimit.ts).
+const [apiReadLimiter, apiWriteLimiter] = createApiLimiters();
+app.use("/api", apiReadLimiter, apiWriteLimiter);
 
 // Passport.js
 app.use(passport.initialize());
