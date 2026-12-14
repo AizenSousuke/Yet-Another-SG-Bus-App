@@ -155,7 +155,7 @@ const TrackingOverlay = ({
 							Tracking these buses for this bus stop:
 						</Card.Title>
 						<Card.Divider />
-						<View>
+						<View style={{ flex: 1 }}>
 							<ScrollView>
 								{/* <Text>{JSON.stringify(busDetailsData)}</Text> */}
 								{localData.length > 0 ? (
@@ -204,21 +204,25 @@ const TrackingOverlay = ({
 						<View
 							style={{
 								flexDirection: "row",
-								justifyContent: "flex-end",
-								padding: 10,
+								justifyContent: "space-between",
+								padding: 12,
 							}}
 						>
 							<Button
 								title="Cancel"
-								type="outline"
 								testID="tracking-cancel-btn"
+								buttonStyle={{
+									backgroundColor: ColourScheme.header,
+								}}
 								disabled={isSaving}
 								onPress={handleCancel}
-								containerStyle={{ marginRight: 10 }}
 							/>
 							<Button
 								title="OK"
 								testID="tracking-ok-btn"
+								buttonStyle={{
+									backgroundColor: ColourScheme.header,
+								}}
 								disabled={isSaving}
 								loading={isSaving}
 								onPress={() => handleSave()}
