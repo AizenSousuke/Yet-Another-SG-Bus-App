@@ -1,3 +1,8 @@
+// Quiet node-config warnings in test output (incl. CI, where the gitignored
+// Backend/config/*.json files are absent). Workers inherit process.env.
+process.env.SUPPRESS_NO_CONFIG_WARNING =
+	process.env.SUPPRESS_NO_CONFIG_WARNING ?? "1";
+
 module.exports = {
 	preset: "ts-jest",
 	testEnvironment: "node",

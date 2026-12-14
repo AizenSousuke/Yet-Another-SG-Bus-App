@@ -8,6 +8,7 @@
 		"start": "concurrently \"cd Backend && yarn start\" \"cd Frontend && yarn start\"",
 		"backend": "cd Backend && yarn start",
 		"frontend": "adb reverse tcp:8080 tcp:8080 && cd Frontend && yarn start",
+		"start-local": "node scripts/start-local.mjs",
 		"frontend-production": "adb reverse tcp:8080 tcp:8080 && cd Frontend && yarn production",
 		"testbackend": "cd Backend && yarn test",
 		"testfrontend": "cd Frontend && yarn test",

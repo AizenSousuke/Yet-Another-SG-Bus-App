@@ -1,7 +1,31 @@
 import express from "express";
 const router = express.Router();
-const { CatchError } = require("../../util/ErrorUtil").default;
 import prisma from "../../classes/PrismaSingleton";
+import { getRequestLogger } from "../../util/logger";
+import { sendError, sendList } from "../../util/envelope";
+import { parsePagination, prismaPagination } from "../../util/pagination";
+
+const BUS_ROUTE_SORT_FIELDS = [
+	"distance",
+	"serviceNo",
+	"busStopCode",
+	"stopSequence",
+	"direction",
+	"operator",
+	"wd_firstBus",
+	"wd_lastBus",
+	"sat_firstBus",
+	"sat_lastBus",
+	"sun_firstBus",
+	"sun_lastBus",
+] as const;
+
+function logRouteError(req: any, error: unknown): void {
+	getRequestLogger(req).error(
+		{ errMessage: error instanceof Error ? error.message : "unknown error" },
+		"Failed to list bus routes"
+	);
+}
 
 router.get("/:serviceNo/:busStopCode", async (req: any, res) => {
 	try {
@@ -11,27 +35,28 @@ router.get("/:serviceNo/:busStopCode", async (req: any, res) => {
 				.json({ msg: "No serviceNo nor busStopCode param provided" });
 		}
 
-		const routes = await prisma.busRoute.findMany({
-			where: {
-				serviceNo: req.params.serviceNo,
-				busStopCode: req.params.busStopCode
-			},
-			orderBy: {
-				distance: "asc"
-			}
-		});
-
-		if (!routes) {
-			return res
-				.status(404)
-				.json({ msg: "No routes or information provided" });
+		const parsed = parsePagination(req.query, BUS_ROUTE_SORT_FIELDS, "distance");
+		if (parsed.error || !parsed.pagination) {
+			return sendError(res, 400, "invalid_pagination", parsed.error ?? "Invalid pagination");
 		}
+		const pagination = parsed.pagination;
+		const where = {
+			serviceNo: req.params.serviceNo,
+			busStopCode: req.params.busStopCode,
+		};
 
-		return res.status(200).json({
-			routes: routes
-		})
+		const [routes, total] = await Promise.all([
+			prisma.busRoute.findMany({
+				where,
+				...prismaPagination(pagination),
+			}),
+			prisma.busRoute.count({ where }),
+		]);
+
+		return sendList(res, "routes", routes, total, pagination);
 	} catch (error) {
-		CatchError(error, res);
+		logRouteError(req, error);
+		return sendError(res, 500, "internal_error", "Server error");
 	}
 });
 
@@ -44,38 +69,48 @@ router.get("/:serviceNo", async (req: any, res) => {
 			return res.status(422).json({ msg: "No serviceNo param provided" });
 		}
 
-		const routes = await prisma.busRoute.findMany({
-			where: {
-				serviceNo: req.params.serviceNo
-			},
-			orderBy: {
-				distance: "asc"
-			},
-			include: {
-				busStop: { select: { description: true } }
-			}
-		});
-
-		if (!routes) {
-			return res.status(404).json({ msg: "No routes provided" });
+		const parsed = parsePagination(req.query, BUS_ROUTE_SORT_FIELDS, "distance");
+		if (parsed.error || !parsed.pagination) {
+			return sendError(res, 400, "invalid_pagination", parsed.error ?? "Invalid pagination");
 		}
+		const pagination = parsed.pagination;
+		const where = { serviceNo: req.params.serviceNo };
 
-		return res.status(200).json({ routes: routes });
+		const [routes, total] = await Promise.all([
+			prisma.busRoute.findMany({
+				where,
+				...prismaPagination(pagination),
+				include: {
+					busStop: { select: { description: true } },
+				},
+			}),
+			prisma.busRoute.count({ where }),
+		]);
+
+		return sendList(res, "routes", routes, total, pagination);
 	} catch (error) {
-		CatchError(error, res);
+		logRouteError(req, error);
+		return sendError(res, 500, "internal_error", "Server error");
 	}
 });
 
 router.get("/", async (req: any, res) => {
 	try {
-		const routes = await prisma.busRoute.findMany({});
-		if (!routes) {
-			return res.status(404).json({ msg: "No routes provided" });
+		const parsed = parsePagination(req.query, BUS_ROUTE_SORT_FIELDS, "distance");
+		if (parsed.error || !parsed.pagination) {
+			return sendError(res, 400, "invalid_pagination", parsed.error ?? "Invalid pagination");
 		}
+		const pagination = parsed.pagination;
 
-		return res.status(200).json({ routes: routes });
+		const [routes, total] = await Promise.all([
+			prisma.busRoute.findMany({ ...prismaPagination(pagination) }),
+			prisma.busRoute.count(),
+		]);
+
+		return sendList(res, "routes", routes, total, pagination);
 	} catch (error) {
-		CatchError(error, res);
+		logRouteError(req, error);
+		return sendError(res, 500, "internal_error", "Server error");
 	}
 });
 

@@ -24,8 +24,8 @@ export const LocationModal = () => {
 	const [refreshing, setRefreshing] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 
-	const mapRef = useRef(null);
-	const markerRef = useRef([]);
+	const mapRef = useRef<any>(null);
+	const markerRef = useRef<any>([]);
 
 	useEffect(() => {
 		(async () => {

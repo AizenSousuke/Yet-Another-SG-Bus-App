@@ -26,6 +26,7 @@ let target: any;
 
 beforeAll(async () => {
 	({ default: prisma } = await import("../../classes/PrismaSingleton"));
+	const { issueToken } = await import("../../util/tokens");
 	app = require("../../server.ts");
 	await cleanup();
 
@@ -40,6 +41,9 @@ beforeAll(async () => {
 			tokenExpiryDate: future(),
 		},
 	});
+	// G14 opaque-token model: the middleware hashes the presented token,
+	// so the header must carry a token issued through util/tokens.
+	admin.token = await issueToken(admin.id);
 	target = await prisma.user.create({
 		data: {
 			name: "Target User",
@@ -51,6 +55,7 @@ beforeAll(async () => {
 			tokenExpiryDate: future(),
 		},
 	});
+	target.token = await issueToken(target.id);
 });
 
 afterAll(async () => {

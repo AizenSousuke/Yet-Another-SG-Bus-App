@@ -11,12 +11,16 @@ import { SearchBar } from "react-native-elements";
 import { SearchBusStop } from "../api/api";
 import BusStopListPureComponent from "../components/BusStopListPureComponent";
 
+// Type-only cast: installed react-native-elements types require a
+// `platform` prop on SearchBar that this usage omits at runtime.
+const SearchBarAny = SearchBar as any;
+
 const options = {
 	keys: ["busStopCode", "roadName"],
 	minMatchCharLength: 4,
 };
 
-const renderItem = ({ item }) => (
+const renderItem = ({ item }: { item: any }) => (
 	<BusStopListPureComponent
 		name={item.description}
 		address={item.roadName}
@@ -31,7 +35,7 @@ const Search = () => {
 	const limitResultsPerPage = 5;
 	const [loading, setLoading] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const searchBarRef = useRef();
+	const searchBarRef = useRef<any>(null);
 
 	const searchForBusStops = async () => {
 		// Search for bus stops
@@ -81,11 +85,11 @@ const Search = () => {
 	return (
 		<FlatList
 			ListHeaderComponent={
-				<SearchBar
+				<SearchBarAny
 					placeholder={"Search for a bus stop"}
-					onChangeText={(value) => {
+					onChangeText={((value: string) => {
 						updateSearch(value);
-					}}
+					}) as any}
 					onSubmitEditing={() => {
 						console.log("Searching for: " + search);
 						searchForBusStops();

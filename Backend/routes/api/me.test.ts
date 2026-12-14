@@ -43,6 +43,7 @@ async function cleanup() {
 	if (userIds.length > 0) {
 		await prisma.settingSchema.deleteMany({ where: { userId: { in: userIds } } });
 		await prisma.setting.deleteMany({ where: { userId: { in: userIds } } });
+		await prisma.authToken.deleteMany({ where: { userId: { in: userIds } } });
 	}
 	await prisma.busRoute.deleteMany({ where: { serviceNo: "888" } });
 	await prisma.busService.deleteMany({ where: { serviceNo: "888" } });
@@ -50,31 +51,43 @@ async function cleanup() {
 	await prisma.user.deleteMany({ where: { email: { in: EMAILS } } });
 }
 
-async function seedUser(email: string, token: string) {
+async function seedUser(email: string) {
 	return prisma.user.create({
 		data: {
 			name: "Me Test",
 			email,
 			socialId: `social-${email}`,
 			password: await bcrypt.hash("password123", 10),
-			token,
+			// Non-sparse unique indexes: every user needs distinct values
+			// here or the second NULL collides (see STRUCTURE.md note).
+			token: `legacy-${email}`,
+			refreshToken: `legacy-refresh-${email}`,
 			tokenExpiryDate: future(),
 		},
 	});
 }
 
 let token: string;
+let refreshOldToken: string;
+let logoutToken: string;
+let disposableToken: string;
 
 beforeAll(async () => {
 	({ default: prisma } = await import("../../classes/PrismaSingleton"));
+	const { issueToken } = await import("../../util/tokens");
 	app = require("../../server.ts");
 	await cleanup();
 
-	await seedUser(USER_EMAIL, "me-test-token");
-	await seedUser(REFRESH_EMAIL, "me-refresh-old-token");
-	await seedUser(LOGOUT_EMAIL, "me-logout-token");
-	await seedUser(DISPOSABLE_EMAIL, "me-disposable-token");
-	token = "me-test-token";
+	// G14 opaque-token model: the middleware hashes the presented token,
+	// so tokens must be issued through util/tokens (never stored raw).
+	const user = await seedUser(USER_EMAIL);
+	const refreshUser = await seedUser(REFRESH_EMAIL);
+	const logoutUser = await seedUser(LOGOUT_EMAIL);
+	const disposableUser = await seedUser(DISPOSABLE_EMAIL);
+	token = await issueToken(user.id);
+	refreshOldToken = await issueToken(refreshUser.id);
+	logoutToken = await issueToken(logoutUser.id);
+	disposableToken = await issueToken(disposableUser.id);
 
 	await prisma.busStop.createMany({
 		data: STOP_CODES.map((busStopCode) => ({
@@ -241,15 +254,15 @@ describe("G15 POST /api/auth/token/refresh (minimal rotation)", () => {
 	it("issues a new token, invalidates the old one, new one works", async () => {
 		const refresh = await request(app)
 			.post("/api/auth/token/refresh")
-			.set("x-auth-token", "me-refresh-old-token");
+			.set("x-auth-token", refreshOldToken);
 		expect(refresh.status).toBe(200);
 		const newToken = refresh.body.token;
 		expect(newToken).toBeTruthy();
-		expect(newToken).not.toBe("me-refresh-old-token");
+		expect(newToken).not.toBe(refreshOldToken);
 
 		const oldWorks = await request(app)
 			.get("/api/me/settings")
-			.set("x-auth-token", "me-refresh-old-token");
+			.set("x-auth-token", refreshOldToken);
 		expect(oldWorks.status).toBe(401);
 
 		const newWorks = await request(app)
@@ -268,13 +281,13 @@ describe("G15 POST /api/auth/logout revokes the DB token", () => {
 	it("logout then the same token is rejected", async () => {
 		const out = await request(app)
 			.post("/api/auth/logout")
-			.set("x-auth-token", "me-logout-token");
+			.set("x-auth-token", logoutToken);
 		expect(out.status).toBe(200);
 		expect(out.body).toBe(true);
 
 		const after = await request(app)
 			.get("/api/me/settings")
-			.set("x-auth-token", "me-logout-token");
+			.set("x-auth-token", logoutToken);
 		expect(after.status).toBe(401);
 	});
 });
@@ -283,13 +296,13 @@ describe("G15 DELETE /api/me (authenticated self-delete)", () => {
 	it("deletes only the authenticated user", async () => {
 		const add = await request(app)
 			.post("/api/me/settings/bus-stops")
-			.set("x-auth-token", "me-disposable-token")
+			.set("x-auth-token", disposableToken)
 			.send({ code: "88888", direction: "goingOut" });
 		expect(add.status).toBe(200);
 
 		const del = await request(app)
 			.delete("/api/me")
-			.set("x-auth-token", "me-disposable-token");
+			.set("x-auth-token", disposableToken);
 		expect(del.status).toBe(200);
 		expect(del.body.msg).toContain(DISPOSABLE_EMAIL);
 
@@ -298,7 +311,7 @@ describe("G15 DELETE /api/me (authenticated self-delete)", () => {
 
 		const after = await request(app)
 			.get("/api/me/settings")
-			.set("x-auth-token", "me-disposable-token");
+			.set("x-auth-token", disposableToken);
 		expect(after.status).toBe(401);
 
 		// The other user is untouched.

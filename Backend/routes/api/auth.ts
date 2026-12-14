@@ -3,13 +3,21 @@ import express from "express";
 const router = express.Router();
 import authMiddleware from "../../middleware/auth";
 import bcrypt from "bcryptjs";
+import argon2 from "argon2";
 import config from "config";
-import jwt from "jsonwebtoken";
 import { check, validationResult } from "express-validator";
 import passport from "passport";
 import { rateLimit } from "express-rate-limit";
 import { randomBytes, createHash } from "crypto";
 import prisma from "../../classes/PrismaSingleton";
+import {
+	ARGON2ID_OPTIONS,
+	hashPassword,
+	issueToken,
+	lookupToken,
+	revokeToken,
+	rotateToken,
+} from "../../util/tokens";
 
 // Strict limiter for credential/token-check endpoints
 const strictAuthLimiter = rateLimit({
@@ -19,36 +27,9 @@ const strictAuthLimiter = rateLimit({
 	legacyHeaders: false,
 });
 
-function parsePositiveDays(value: unknown): number | undefined {
-	const days =
-		typeof value === "number"
-			? value
-			: typeof value === "string"
-				? Number(value)
-				: NaN;
-	return Number.isFinite(days) && days > 0 ? days : undefined;
-}
-
-/**
- * Token lifetime in seconds. Env TOKEN_EXPIRY_DAYS wins, then the legacy
- * config value, then a 1-day default. Used for both the JWT `expiresIn`
- * and the DB tokenExpiryDate so the two never drift apart.
- */
-export function getTokenExpirySeconds(): number {
-	const fromEnv = parsePositiveDays(process.env.TOKEN_EXPIRY_DAYS);
-	if (fromEnv !== undefined) {
-		return Math.round(fromEnv * 86400);
-	}
-	try {
-		const fromConfig = parsePositiveDays(config.get("TOKEN_EXPIRY_DAYS"));
-		if (fromConfig !== undefined) {
-			return Math.round(fromConfig * 86400);
-		}
-	} catch {
-		// Config absent/invalid: fall through to the default.
-	}
-	return 86400;
-}
+// Token lifetime now lives in util/tokens (single resolver shared with
+// AuthToken expiry); re-exported here for existing importers/tests.
+export { getTokenExpirySeconds } from "../../util/tokens";
 
 function getFrontendLink(): string {
 	if (process.env.FRONTEND_LINK) {
@@ -179,22 +160,27 @@ router.get(
 	(req: any, res) => {
 		const issueCodeAndRedirect = async () => {
 			try {
-				if (!req.user?.email || !req.user?.token) {
+				if (!req.user?.email) {
 					throw new Error("Missing authenticated user");
 				}
-				// Update user token
-				await prisma.user.update({
-					where: {
-						email: req.user.email
-					},
-					data: {
-						token: req.user.token
-					}
-				});
+				// Issue a fresh opaque token for this user (its hash is
+				// stored in AuthToken; the Facebook access token is
+				// never persisted as a credential).
+				let userId: string | undefined = req.user.id;
+				if (!userId) {
+					const dbUser = await prisma.user.findUnique({
+						where: { email: req.user.email },
+					});
+					userId = dbUser?.id;
+				}
+				if (!userId) {
+					throw new Error("Missing authenticated user");
+				}
+				const opaqueToken = await issueToken(userId, "facebook");
 
 				// Never put the token in the URL: hand the app a one-time
 				// code instead, exchanged once at POST /auth/exchange.
-				const code = storeExchangeCode(req.user.token);
+				const code = storeExchangeCode(opaqueToken);
 				const redirectURL = getFrontendLink() + `?code=${code}`;
 				return res.status(302).redirect(
 					// Redirect back to app
@@ -240,18 +226,14 @@ router.get("/checkTokenExpiry", strictAuthLimiter, async (req: any, res) => {
 				.json({ msg: "Token has expired", expired: true });
 		}
 
-		const user = await prisma.user.findFirst({
-			where: {
-				token: req.header("x-auth-token"),
-			}
-		});
+		const authToken = await lookupToken(req.header("x-auth-token"));
 
-		if (!user) {
+		if (!authToken?.user) {
 			return res.status(200).json({ msg: "Cannot find user", expired: true });
 		}
 
 		const DateToday = new Date(Date.now());
-		const ExpiryDate = new Date(user.tokenExpiryDate);
+		const ExpiryDate = new Date(authToken.expiresAt);
 		if (DateToday > ExpiryDate) {
 			return res
 				.status(200)
@@ -270,28 +252,43 @@ router.get("/checkTokenExpiry", strictAuthLimiter, async (req: any, res) => {
  * Logs the current user out
  */
 export const logoutHandler = async (req: any, res) => {
-	// Revoke the DB token when we can resolve a user (session user or
-	// x-auth-token header). GET /logout may be unauthenticated, so this
-	// is best-effort and must never crash the handler.
+	// Revoke the presented opaque token when we can resolve a user
+	// (session user or x-auth-token header). GET /logout may be
+	// unauthenticated, so this is best-effort and must never crash.
 	try {
+		const presentedToken =
+			typeof req.header === "function"
+				? req.header("x-auth-token")
+				: undefined;
 		let email = req.user?.email;
-		if (!email) {
-			const token = req.header("x-auth-token");
-			if (token) {
-				const userByToken = await prisma.user.findUnique({
-					where: { token: token },
-				});
-				email = userByToken?.email;
+		if (!email && presentedToken) {
+			try {
+				const row = await lookupToken(presentedToken);
+				email = row?.user?.email;
+			} catch {
+				// Best-effort resolution only.
+			}
+		}
+		if (presentedToken) {
+			try {
+				await revokeToken(presentedToken);
+			} catch {
+				// Best-effort revocation; session destroy below still runs.
 			}
 		}
 		if (email) {
-			await prisma.user.update({
-				where: { email: email },
-				data: {
-					token: null,
-					tokenExpiryDate: new Date(Date.now() - 1000),
-				},
-			});
+			try {
+				// Clear any legacy plaintext-token column for this user.
+				await prisma.user.update({
+					where: { email: email },
+					data: {
+						token: null,
+						tokenExpiryDate: new Date(Date.now() - 1000),
+					},
+				});
+			} catch {
+				// Best-effort legacy cleanup only.
+			}
 		}
 	} catch (error) {
 		// Best-effort token revocation; still destroy the session below.
@@ -334,76 +331,40 @@ router.get("/logout", logoutHandler);
 router.post("/logout", logoutHandler);
 
 /**
- * Refresh the authenticated user's token (G15).
- *
- * Minimal rotation on the CURRENT model: issue a new DB token + expiry
- * for the authenticated user and invalidate the old token (the single
- * User.token column is overwritten, and authMiddleware looks tokens up
- * by exact match, so the old token stops working immediately).
- * The full G14 design — verified short-lived JWT plus rotating hashed
- * refresh tokens (or opaque hashed per-device tokens) — is pending
- * Sprint 1; do not add new schema fields for this endpoint until then.
+ * Rotate an opaque token: the presented (still-valid) token is revoked
+ * and a fresh one issued. FE auto-refresh wiring is out of scope (G15).
  */
-export const refreshTokenHandler = async (req: any, res: any) => {
+const refreshTokenHandler = async (req: any, res: any) => {
 	try {
-		const payload = {
-			user: {
-				Id: req.user.id,
-				IsAdmin: req.user.isAdmin,
-			},
-		};
-
-		const tokenExpiresIn = getTokenExpirySeconds();
-
-		let token: string;
-		try {
-			token = jwt.sign(
-				payload,
-				process.env.jwtSecret ?? config.get("jwtSecret"),
-				{
-					expiresIn: tokenExpiresIn,
-					// A fresh jwtid guarantees the rotated token differs from
-					// the current one even when both are issued inside the
-					// same second (JWT iat granularity) — otherwise the
-					// "old" token would still match User.token in the DB.
-					jwtid: randomBytes(16).toString("hex"),
-				}
-			);
-		} catch (error) {
-			return res.status(500).json({ msg: "Server error" });
+		// Accept the token from the body (G14 contract) or from the auth
+		// header (G15 FE sends it via the x-auth-token interceptor).
+		const header = req.headers?.["x-auth-token"];
+		const token =
+			req.body?.token ?? (typeof header === "string" ? header : undefined);
+		if (typeof token !== "string" || token.length === 0) {
+			return res
+				.status(401)
+				.json({ msg: "Invalid or expired token" });
 		}
-
-		// Calculate the token expiration date (mirrors signin, so the JWT
-		// expiry and DB tokenExpiryDate never drift apart)
-		const expirationDate = new Date();
-		expirationDate.setSeconds(
-			expirationDate.getSeconds() + tokenExpiresIn
-		);
-
-		try {
-			await prisma.user.update({
-				where: {
-					id: req.user.id,
-				},
-				data: {
-					token: token,
-					tokenExpiryDate: expirationDate,
-				},
-			});
-		} catch (updateError) {
-			return res.status(500).json({ msg: "Server error" });
+		const newToken = await rotateToken(token);
+		if (!newToken) {
+			return res
+				.status(401)
+				.json({ msg: "Invalid or expired token" });
 		}
-
-		return res.status(200).json({ token });
+		return res.status(200).json({ token: newToken });
 	} catch (error) {
 		return res.status(500).json({ msg: "Server error" });
 	}
 };
 
-router.post("/token/refresh", authMiddleware, refreshTokenHandler);
+router.post("/refresh", strictAuthLimiter, refreshTokenHandler);
+// G15 surface alias: the REST redesign documented POST /auth/token/refresh.
+// Both paths run the same opaque-token rotation (G14 model).
+router.post("/token/refresh", strictAuthLimiter, refreshTokenHandler);
 
 /**
- * Sign in with email and password then returns jwt_token
+ * Sign in with email and password then returns an opaque token
  */
 router.post(
 	"/signin",
@@ -435,57 +396,53 @@ router.post(
 				return res.status(401).json({ msg: "Invalid credentials" });
 			}
 
-			const isMatch = await bcrypt.compare(Password, user.password);
+			// Social-only accounts (e.g. Facebook users created with
+			// password: "") can never password-sign-in. Guard before
+			// any hash comparison of an empty stored password.
+			if (!user.password) {
+				return res.status(401).json({ msg: "Invalid credentials" });
+			}
+
+			const storedPassword: string = user.password;
+			let isMatch = false;
+			let needsRehash = false;
+			if (/^\$2[aby]\$/.test(storedPassword)) {
+				// Legacy bcrypt hash: verify, then migrate to Argon2id.
+				isMatch = await bcrypt.compare(Password, storedPassword);
+				needsRehash = isMatch;
+			} else {
+				try {
+					isMatch = await argon2.verify(storedPassword, Password);
+				} catch {
+					isMatch = false;
+				}
+				if (isMatch) {
+					try {
+						needsRehash = argon2.needsRehash(
+							storedPassword,
+							ARGON2ID_OPTIONS
+						);
+					} catch {
+						needsRehash = false;
+					}
+				}
+			}
 
 			if (!isMatch) {
 				return res.status(401).json({ msg: "Invalid credentials" });
 			}
 
-			// Return jsonwebtoken (so user can log in straightaway)
-			const payload = {
-				user: {
-					Id: user.id,
-					IsAdmin: user.isAdmin,
-				},
-			};
+			if (needsRehash) {
+				// Rehash-on-login migration to Argon2id.
+				const newHash = await hashPassword(Password);
+				await prisma.user.update({
+					where: { id: user.id },
+					data: { password: newHash },
+				});
+			}
 
-			const tokenExpiresIn = getTokenExpirySeconds();
-
-			jwt.sign(
-				payload,
-				process.env.jwtSecret ?? config.get("jwtSecret"),
-				{ expiresIn: tokenExpiresIn },
-				async (error, token) => {
-					if (error) {
-						return res.status(500).json({ msg: "Server error" });
-					}
-
-					// Calculate the token expiration date
-					const expirationDate = new Date();
-					expirationDate.setSeconds(
-						expirationDate.getSeconds() + tokenExpiresIn
-					);
-
-					try {
-						// Save token to user entity in db
-						await prisma.user.update({
-							where: {
-								email: Email,
-							},
-							data: {
-								token: token,
-								tokenExpiryDate: expirationDate,
-								// No refresh token (TODO: Need to generate it above when creating the jwt token)
-							}
-						}
-						);
-					} catch (updateError) {
-						return res.status(500).json({ msg: "Server error" });
-					}
-
-					return res.json({ token });
-				}
-			);
+			const token = await issueToken(user.id);
+			return res.json({ token });
 		} catch (error) {
 			return res.status(500).json({ msg: "Server error" });
 		}

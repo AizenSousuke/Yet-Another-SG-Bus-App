@@ -15,6 +15,10 @@ import ColourScheme from "../settings/colourScheme.json";
 import { GetBusRouteDataWithBusStopCode, GetBusRouteData } from "../api/api";
 import Table from "./Table";
 
+// Type-only cast: installed react-native-elements types omit `children`
+// on CardProps, though Card renders children at runtime.
+const CardAny = Card as any;
+
 /**
  * Information and Route
  */
@@ -26,9 +30,9 @@ const BusInformation = ({
 	busStopCode: string;
 }) => {
 	const [selectedIndex, setSelectedIndex] = useState(0);
-	const [information, setInformation] = useState([{}]);
-	const [route, setRoute] = useState([{}]);
-	const [expanded, setExpanded] = useState(null);
+	const [information, setInformation] = useState<any[]>([{}]);
+	const [route, setRoute] = useState<any[]>([{}]);
+	const [expanded, setExpanded] = useState<number | null>(null);
 
 	useEffect(() => {
 		(async () => {
@@ -99,7 +103,7 @@ const BusInformation = ({
 					updatePageData(index);
 				}}
 			/>
-			<Card containerStyle={{ flexGrow: 1, maxHeight: "95%", margin: 0 }}>
+			<CardAny containerStyle={{ flexGrow: 1, maxHeight: "95%", margin: 0 }}>
 				<FlatList
 					contentContainerStyle={{
 						paddingBottom: 0,
@@ -167,7 +171,7 @@ const BusInformation = ({
 						</ListItem.Accordion>
 					)}
 				/>
-			</Card>
+			</CardAny>
 		</SafeAreaView>
 	);
 };

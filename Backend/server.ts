@@ -10,6 +10,8 @@ import cookieParser from "cookie-parser";
 import compression from "compression";
 import prisma, { disconnectPrisma } from "./classes/PrismaSingleton";
 import { env } from "./util/env";
+import logger from "./util/logger";
+import { sendError } from "./util/envelope";
 
 const PORT = env.PORT;
 
@@ -34,19 +36,19 @@ const FacebookStrategy = require("passport-facebook").Strategy;
 		// To get HTTPS
 		// var server = https.createServer(options, app);
 		// server.listen(PORT, (error, result) => {
-		// 	console.log(`HTTPS Server started on port ${PORT}`);
+		// 	logger.info({ port: PORT }, "HTTPS server started");
 		// });
 
 		// Normal way to get http
 		const server = app.listen(PORT, () => {
-			console.log("Listening on port %s", PORT);
+			logger.info({ port: PORT }, "Listening on port %s", PORT);
 		});
 
 		let shuttingDown = false;
 		const shutdown = (signal: string) => {
 			if (shuttingDown) return;
 			shuttingDown = true;
-			console.log(`Received ${signal}, shutting down...`);
+			logger.info({ signal }, `Received ${signal}, shutting down...`);
 			const forceExit = setTimeout(() => process.exit(1), 10000);
 			forceExit.unref();
 			server.close(async () => {
@@ -83,6 +85,20 @@ app.use((req, res, next) => {
 	(req as any).id = requestId;
 	res.locals.requestId = requestId;
 	res.setHeader("X-Request-Id", requestId);
+	const requestLog = logger.child({ requestId });
+	(req as any).log = requestLog;
+	const startedAt = Date.now();
+	res.on("finish", () => {
+		requestLog.info(
+			{
+				method: req.method,
+				path: req.path,
+				statusCode: res.statusCode,
+				durationMs: Date.now() - startedAt,
+			},
+			"Request completed"
+		);
+	});
 	next();
 });
 
@@ -97,7 +113,7 @@ function createSessionStore() {
 		return undefined;
 	}
 	if (!env.DATABASE_URL) {
-		console.warn(
+		logger.warn(
 			"SESSION_STORE=mongo but DATABASE_URL is not set; falling back to the in-memory session store (single-instance dev only)."
 		);
 		return undefined;
@@ -118,23 +134,23 @@ function createSessionStore() {
 		const collectionP = (store as any)?.collectionP;
 		if (collectionP && typeof collectionP.catch === "function") {
 			collectionP.catch((error: any) => {
-				console.error(
-					"Session store error:",
-					error?.message ?? "unknown error"
+				logger.error(
+					{ errMessage: error?.message ?? "unknown error" },
+					"Session store error"
 				);
 			});
 		}
 		if (store && typeof store.on === "function") {
 			store.on("error", (error: any) => {
-				console.error(
-					"Session store error:",
-					error?.message ?? "unknown error"
+				logger.error(
+					{ errMessage: error?.message ?? "unknown error" },
+					"Session store error"
 				);
 			});
 		}
 		return store;
 	} catch (error) {
-		console.warn(
+		logger.warn(
 			"SESSION_STORE=mongo could not be initialised; falling back to the in-memory session store (single-instance dev only)."
 		);
 		return undefined;
@@ -203,8 +219,10 @@ passport.use(
 			callbackURL: env.FACEBOOK_CALLBACK_URL,
 			profileFields: ["id", "emails", "name"],
 		},
-		async (accessToken, refreshToken, profile, cb) => {
-			// FB does not provide refresh token. So it should be undefined.
+		async (_accessToken, _refreshToken, profile, cb) => {
+			// The Facebook access/refresh tokens are deliberately NOT
+			// persisted as credentials (opaque AuthToken model, G14);
+			// the FB callback issues a fresh opaque token instead.
 			const user = await prisma.user.findFirst({
 				where: {
 					email: profile.emails[0].value,
@@ -213,21 +231,12 @@ passport.use(
 			});
 
 			if (!user) {
-				var date = new Date(Date.now());
-				var expiryDate = new Date(date.setDate(
-					date.getDate() +
-					env.TOKEN_EXPIRY_DAYS
-				));
-
 				await prisma.user.create({
 					data: {
 						// Add social id
 						socialId: profile.id,
 						name: profile.name.givenName,
 						email: profile.emails[0].value,
-						token: accessToken,
-						refreshToken: refreshToken,
-						tokenExpiryDate: expiryDate,
 						password: ""
 					}
 				});
@@ -240,25 +249,7 @@ passport.use(
 
 				return cb(null, user);
 			} else {
-				// Save new accessToken
-				var date = new Date(Date.now());
-				var expiryDate = new Date(date.setDate(
-					date.getDate() +
-					env.TOKEN_EXPIRY_DAYS
-				));
-
-				const updatedUser = await prisma.user.update({
-					where: {
-						id: user.id
-					},
-					data: {
-						token: accessToken,
-						refreshToken: refreshToken,
-						tokenExpiryDate: expiryDate
-					}
-				});
-
-				return cb(null, updatedUser);
+				return cb(null, user);
 			}
 		}
 	)
@@ -320,28 +311,20 @@ app.get("/", (req, res) => {
 // `error`/`requestId` are added. Stacks and Prisma/driver internals are
 // never sent to clients.
 app.use((req, res) => {
-	const requestId = (res.locals.requestId as string | undefined) ??
-		((req as any).id as string | undefined);
-	res.status(404).json({
-		msg: "Not found",
-		error: { code: "not_found", message: "Not found" },
-		requestId,
-	});
+	sendError(res, 404, "not_found", "Not found");
 });
 
 app.use((err, req, res, next) => {
 	const requestId = (res.locals.requestId as string | undefined) ??
 		((req as any).id as string | undefined);
-	console.error(
-		"Request failed:",
-		requestId ?? "unknown",
-		err instanceof Error ? err.message : "non-Error thrown"
+	const requestLog = (req as any).log ?? logger.child({ requestId });
+	requestLog.error(
+		{
+			errMessage: err instanceof Error ? err.message : "non-Error thrown",
+		},
+		"Request failed"
 	);
-	return res.status(500).json({
-		msg: "Server error",
-		error: { code: "internal_error", message: "Server error" },
-		requestId,
-	});
+	return sendError(res, 500, "internal_error", "Server error");
 });
 
 module.exports = app;
