@@ -241,8 +241,8 @@ function serviceRows(body: any): any[] {
 }
 
 describe("API contract: auth matrix", () => {
-	it("GET /api/settings without a token -> 401", async () => {
-		const res = await request(app).get("/api/settings");
+	it("GET /api/me/settings without a token -> 401", async () => {
+		const res = await request(app).get("/api/me/settings");
 		expect(res.status).toBe(401);
 	});
 
@@ -283,9 +283,9 @@ describe("API contract: auth matrix", () => {
 		expect(allowed.status).toBe(200);
 	});
 
-	it("GET /api/settings with a valid token -> 200 {settings:null} when empty", async () => {
+	it("GET /api/me/settings with a valid token -> 200 {settings:null} when empty", async () => {
 		const res = await request(app)
-			.get("/api/settings")
+			.get("/api/me/settings")
 			.set("x-auth-token", "user-token");
 		expect(res.status).toBe(200);
 		expect(res.body.settings).toBeNull();
@@ -312,9 +312,9 @@ describe("API contract: validation", () => {
 		expect(res.status).toBe(400);
 	});
 
-	it("POST /api/settings track with a bad direction -> 400", async () => {
+	it("POST /api/me/settings/tracked-services with a bad direction -> 400", async () => {
 		const res = await request(app)
-			.post("/api/settings/update/direction/code/track")
+			.post("/api/me/settings/tracked-services")
 			.set("x-auth-token", "user-token")
 			.send({ direction: "Sideways", code: "44229", serviceNo: "12" });
 		expect(res.status).toBe(400);

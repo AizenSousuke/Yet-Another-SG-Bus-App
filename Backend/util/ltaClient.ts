@@ -1,5 +1,6 @@
 import axios from "axios";
 import Util from "./Util";
+import { CircuitBreaker, isCircuitOpenError } from "./circuitBreaker";
 
 const DEFAULT_BASE_URL = "https://datamall2.mytransport.sg/ltaodataservice";
 const CACHE_TTL_MS = 15000;
@@ -91,6 +92,24 @@ function toUpstreamError(error: any): ErrorWithStatus {
 	return err;
 }
 
+// Fail-fast shape while the breaker is open: identical to the L2 upstream
+// mapping (`502` + code `upstream_unavailable`, generic message) that the
+// busstops/bus routes already return. No upstream detail is leaked.
+function toCircuitOpenUpstreamError(): ErrorWithStatus {
+	const err = new Error("Upstream unavailable") as ErrorWithStatus;
+	err.status = 502;
+	err.code = "upstream_unavailable";
+	return err;
+}
+
+// One breaker for the single LTA upstream host, shared by the arrival
+// proxy and the static-data fetchers. Misconfiguration is asserted before
+// exec() (see call sites) so it never counts as an upstream failure.
+export const ltaCircuitBreaker = new CircuitBreaker({
+	failureThreshold: 5,
+	resetTimeoutMs: 30000,
+});
+
 async function requestBusArrivals(
 	busStopCode: string,
 	serviceNo?: string
@@ -144,7 +163,20 @@ export async function getBusArrivals(
 
 	const promise = (async () => {
 		try {
-			const data = await requestBusArrivals(busStopCode, serviceNo);
+			// Checked before exec() so a missing key surfaces as
+			// server_misconfigured and never trips (or is masked by) the breaker.
+			assertAccountKeyConfigured();
+			let data: any;
+			try {
+				data = await ltaCircuitBreaker.exec(() =>
+					requestBusArrivals(busStopCode, serviceNo)
+				);
+			} catch (error) {
+				if (isCircuitOpenError(error)) {
+					throw toCircuitOpenUpstreamError();
+				}
+				throw error;
+			}
 			cache.set(key, { data: data, expiresAt: Date.now() + CACHE_TTL_MS });
 			return data;
 		} catch (error) {
@@ -166,6 +198,22 @@ export async function getBusArrivals(
 }
 
 async function fetchAllPages(path: string): Promise<any[]> {
+	// As in getBusArrivals: misconfiguration is asserted before exec() so
+	// it is never counted as an upstream failure; an open breaker fails
+	// fast with the upstream_unavailable shape instead of paging a down
+	// upstream (seed fetch failure aborts before any write, as before).
+	assertAccountKeyConfigured();
+	try {
+		return await ltaCircuitBreaker.exec(() => fetchAllPagesUncached(path));
+	} catch (error) {
+		if (isCircuitOpenError(error)) {
+			throw toCircuitOpenUpstreamError();
+		}
+		throw error;
+	}
+}
+
+async function fetchAllPagesUncached(path: string): Promise<any[]> {
 	assertAccountKeyConfigured();
 	const results: any[] = [];
 	let skip = 0;

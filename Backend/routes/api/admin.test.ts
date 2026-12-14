@@ -1,164 +1,130 @@
-// Admin router tests (Prisma era).
-//
-// The previous version mocked the auth middleware with the stale Mongoose
-// field name `IsAdmin` and mocked a commented-out Mongoose `User` model,
-// which masked the real `isAdmin` checks. This suite mounts the real router
-// and real auth middleware with `classes/PrismaSingleton` mocked, keyed by
-// token lookup like production.
+import bcrypt from "bcryptjs";
 
-jest.mock("../../classes/PrismaSingleton", () => {
-	const makeModel = () => ({
-		findMany: jest.fn(),
-		findFirst: jest.fn(),
-		findUnique: jest.fn(),
-		findUniqueOrThrow: jest.fn(),
-		findFirstOrThrow: jest.fn(),
-		create: jest.fn(),
-		update: jest.fn(),
-		delete: jest.fn(),
-		deleteMany: jest.fn(),
-		count: jest.fn(),
-		upsert: jest.fn(),
+// G15: migrated from the stale Mongoose-mock suite to the Jest
+// global-setup DB + real server.ts. The old set-admin-by-email PATCH
+// was replaced by PATCH /api/admin/users/:id (keeps
+// validation-before-gate and P2025 -> 404 semantics from G3).
+
+jest.setTimeout(60_000);
+
+const request = require("supertest");
+
+let app: any;
+let prisma: any;
+
+const ADMIN_EMAIL = "admin-test-admin@example.com";
+const USER_EMAIL = "admin-test-target@example.com";
+const EMAILS = [ADMIN_EMAIL, USER_EMAIL];
+const future = () => new Date(Date.now() + 60 * 60 * 1000);
+
+async function cleanup() {
+	await prisma.user.deleteMany({ where: { email: { in: EMAILS } } });
+}
+
+let admin: any;
+let target: any;
+
+beforeAll(async () => {
+	({ default: prisma } = await import("../../classes/PrismaSingleton"));
+	const { issueToken } = await import("../../util/tokens");
+	app = require("../../server.ts");
+	await cleanup();
+
+	admin = await prisma.user.create({
+		data: {
+			name: "Admin Test",
+			email: ADMIN_EMAIL,
+			socialId: "admin-test-admin-social",
+			password: await bcrypt.hash("password123", 10),
+			isAdmin: true,
+			token: "admin-test-admin-token",
+			tokenExpiryDate: future(),
+		},
 	});
-
-	const mockPrisma: any = {
-		user: makeModel(),
-		authToken: makeModel(),
-		busStop: makeModel(),
-		busService: makeModel(),
-		busRoute: makeModel(),
-		setting: makeModel(),
-		settingSchema: makeModel(),
-		busStopSetting: makeModel(),
-		busStopService: makeModel(),
-		$disconnect: jest.fn(async () => {}),
-	};
-
-	return {
-		__esModule: true,
-		default: mockPrisma,
-		prisma: mockPrisma,
-		disconnectPrisma: jest.fn(async () => {}),
-	};
+	// G14 opaque-token model: the middleware hashes the presented token,
+	// so the header must carry a token issued through util/tokens.
+	admin.token = await issueToken(admin.id);
+	target = await prisma.user.create({
+		data: {
+			name: "Target User",
+			email: USER_EMAIL,
+			socialId: "admin-test-target-social",
+			password: await bcrypt.hash("password123", 10),
+			isAdmin: false,
+			token: "admin-test-target-token",
+			tokenExpiryDate: future(),
+		},
+	});
+	target.token = await issueToken(target.id);
 });
 
-import express from "express";
-import request from "supertest";
-import prisma from "../../classes/PrismaSingleton";
-import adminRouter from "./admin";
-
-import { createHash } from "crypto";
-const hashToken = (t: string) => createHash("sha256").update(t).digest("hex");
-
-const mockPrisma = prisma as any;
-
-const app = express();
-app.use(express.json());
-app.use("/api/admin", adminRouter);
-
-const adminUser = {
-	id: "admin-1",
-	email: "admin@example.com",
-	isAdmin: true,
-	token: "admin-token",
-	tokenExpiryDate: new Date(Date.now() + 3600000),
-};
-
-const plainUser = {
-	id: "user-1",
-	email: "user@example.com",
-	isAdmin: false,
-	token: "user-token",
-	tokenExpiryDate: new Date(Date.now() + 3600000),
-};
-
-const adminTokenRow = { id: "tok-admin", tokenHash: hashToken(adminUser.token), expiresAt: adminUser.tokenExpiryDate, lastUsedAt: new Date(0), user: adminUser };
-const userTokenRow = { id: "tok-user", tokenHash: hashToken(plainUser.token), expiresAt: plainUser.tokenExpiryDate, lastUsedAt: new Date(0), user: plainUser };
-
-beforeEach(() => {
-	jest.clearAllMocks();
-
-	mockPrisma.authToken.findUnique.mockImplementation(async (args: any) => {
-		const tokenHash = args?.where?.tokenHash;
-		if (tokenHash === adminTokenRow.tokenHash) return adminTokenRow;
-		if (tokenHash === userTokenRow.tokenHash) return userTokenRow;
-		return null;
-	});
-	mockPrisma.authToken.update.mockResolvedValue({});
-
-	mockPrisma.user.update.mockImplementation(async (args: any) => {
-		const email = args?.where?.email;
-		if (email === plainUser.email) {
-			return { ...plainUser, isAdmin: args.data.isAdmin };
-		}
-		if (email === adminUser.email) {
-			return { ...adminUser, isAdmin: args.data.isAdmin };
-		}
-		// Mirror Prisma's not-found error for an unknown email.
-		const err: any = new Error("Record to update not found.");
-		err.code = "P2025";
-		throw err;
-	});
+afterAll(async () => {
+	await cleanup();
 });
 
 describe("Admin API", () => {
-	it("GET / - should return 401 without a token", async () => {
-		const response = await request(app).get("/api/admin/");
-
-		expect(response.status).toBe(401);
+	it("GET / returns 200 for an admin", async () => {
+		const res = await request(app)
+			.get("/api/admin")
+			.set("x-auth-token", admin.token);
+		expect(res.status).toBe(200);
 	});
 
-	it("GET / - should return 403 for a non-admin user", async () => {
-		const response = await request(app)
-			.get("/api/admin/")
-			.set("x-auth-token", "user-token");
-
-		expect(response.status).toBe(403);
+	it("validation runs before the admin gate (400 beats 403)", async () => {
+		const res = await request(app)
+			.patch(`/api/admin/users/${target.id}`)
+			.set("x-auth-token", target.token)
+			.send({ IsAdmin: "not-a-boolean-value-xyz" });
+		expect(res.status).toBe(400);
 	});
 
-	it("GET / - should return 200 for an admin user", async () => {
-		const response = await request(app)
-			.get("/api/admin/")
-			.set("x-auth-token", "admin-token");
-
-		expect(response.status).toBe(200);
-		expect(response.body.msg).toBe("Ok");
+	it("PATCH /users/:id forbids a non-admin with a valid body (403)", async () => {
+		const res = await request(app)
+			.patch(`/api/admin/users/${target.id}`)
+			.set("x-auth-token", target.token)
+			.send({ IsAdmin: true });
+		expect(res.status).toBe(403);
+		expect(res.body.msg).toBe("You must be an admin to do this");
 	});
 
-	it("PATCH /setAdmin - should return 403 when the caller is not an admin", async () => {
-		const response = await request(app)
+	it("PATCH /users/:id sets admin for an admin caller (200)", async () => {
+		const res = await request(app)
+			.patch(`/api/admin/users/${target.id}`)
+			.set("x-auth-token", admin.token)
+			.send({ IsAdmin: true });
+		expect(res.status).toBe(200);
+		expect(res.body.msg).toBe("Successfully set admin to true");
+		expect(res.body.user.isAdmin).toBe(true);
+		expect(res.body.user.password).toBeUndefined();
+		expect(res.body.user.token).toBeUndefined();
+
+		const stored = await prisma.user.findUnique({ where: { id: target.id } });
+		expect(stored?.isAdmin).toBe(true);
+	});
+
+	it("PATCH /users/:id also patches profile fields", async () => {
+		const res = await request(app)
+			.patch(`/api/admin/users/${target.id}`)
+			.set("x-auth-token", admin.token)
+			.send({ Name: "Renamed User" });
+		expect(res.status).toBe(200);
+		expect(res.body.user.name).toBe("Renamed User");
+	});
+
+	it("PATCH /users/:id maps an unknown id (P2025) to 404", async () => {
+		const res = await request(app)
+			.patch("/api/admin/users/64b64c2f4f1a2b3c4d5e6f70")
+			.set("x-auth-token", admin.token)
+			.send({ IsAdmin: true });
+		expect(res.status).toBe(404);
+		expect(res.body.msg).toBe("No user found");
+	});
+
+	it("the former set-admin route is gone (404)", async () => {
+		const res = await request(app)
 			.patch("/api/admin/setAdmin")
-			.set("x-auth-token", "user-token")
-			.send({ Email: "user@example.com", IsAdmin: true });
-
-		expect(response.status).toBe(403);
-		expect(response.body.msg).toBe("You must be an admin to do this");
-	});
-
-	it("PATCH /setAdmin - should set admin for an admin caller", async () => {
-		const response = await request(app)
-			.patch("/api/admin/setAdmin")
-			.set("x-auth-token", "admin-token")
-			.send({ Email: "user@example.com", IsAdmin: true });
-
-		expect(response.status).toBe(200);
-	});
-
-	it("PATCH /setAdmin - should return 400 for an invalid body", async () => {
-		const response = await request(app)
-			.patch("/api/admin/setAdmin")
-			.set("x-auth-token", "admin-token")
-			.send({ Email: "not-an-email" });
-
-		expect(response.status).toBe(400);
-	});
-
-	it("PATCH /setAdmin - should return 404 for an unknown email", async () => {
-		const response = await request(app)
-			.patch("/api/admin/setAdmin")
-			.set("x-auth-token", "admin-token")
-			.send({ Email: "ghost@example.com", IsAdmin: true });
-
-		expect(response.status).toBe(404);
+			.set("x-auth-token", admin.token)
+			.send({ Email: USER_EMAIL, IsAdmin: true });
+		expect(res.status).toBe(404);
 	});
 });

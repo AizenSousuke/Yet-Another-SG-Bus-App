@@ -2,12 +2,12 @@
 import express from "express";
 import crypto from "crypto";
 const app = express();
-import { connectDB } from "./db";
 import cors from "cors";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
 import session from "express-session";
 import cookieParser from "cookie-parser";
+import compression from "compression";
 import prisma, { disconnectPrisma } from "./classes/PrismaSingleton";
 import { env } from "./util/env";
 import logger from "./util/logger";
@@ -29,10 +29,9 @@ const PORT = env.PORT;
 import passport from "passport";
 const FacebookStrategy = require("passport-facebook").Strategy;
 
-// Connect Database
+// Prisma connects lazily on first query; there is no DB connection to
+// await before listening (the old Mongoose connect gate was removed, G10).
 (async () => {
-	await connectDB();
-
 	if (env.NODE_ENV !== "test") {
 		// To get HTTPS
 		// var server = https.createServer(options, app);
@@ -65,11 +64,19 @@ const FacebookStrategy = require("passport-facebook").Strategy;
 // Express hardening
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
+// Express 5 changed the default query parser from 'extended' (qs) to
+// 'simple'. Pin 'extended' so query parsing stays byte-identical to
+// Express 4 (this API reads only flat string params either way).
+app.set("query parser", "extended");
 app.use(helmet());
 
 // Adds middlewares
 // Add body-parser middleware
 app.use(express.json({ limit: "100kb" }));
+// Gzip responses (G17). Mounted after JSON body parsing, before routes;
+// response-side only, so it is unaffected by the (not-yet-landed) G11
+// pagination ordering.
+app.use(compression());
 
 // Request id: generated per request, exposed on the response header and in
 // res.locals so the 404/error envelopes below can correlate responses.
@@ -288,8 +295,11 @@ app.use("/api/users", require("./routes/api/users").default);
 app.use("/api/busstops", require("./routes/api/busstops").default);
 app.use("/api/busroutes", require("./routes/api/busroutes").default);
 app.use("/api/busservices", require("./routes/api/busservices").default);
-app.use("/api/bus", require("./routes/api/bus").default);
-app.use("/api/settings", require("./routes/api/settings").default);
+// G15 REST redesign: /api/me (settings + self-delete) and /api/bus-stops
+// (arrivals + tracked-services) replace the former settings and bus
+// mounts, which are removed.
+app.use("/api/me", require("./routes/api/me").default);
+app.use("/api/bus-stops", require("./routes/api/bus-stops").default);
 app.use("/api/admin", require("./routes/api/admin").default);
 
 app.get("/", (req, res) => {

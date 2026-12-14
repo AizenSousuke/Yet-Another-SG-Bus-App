@@ -298,7 +298,17 @@ export const logoutHandler = async (req: any, res) => {
 	// its error (if any) is ignored — DB revocation above already happened
 	// and the session destroy + response below must still run.
 	try {
-		if (typeof req.logout === "function") {
+		// Only call Passport logout for a real Passport session. On a
+		// DB-token-only request (no session login) Passport throws
+		// asynchronously inside its session manager (regenerate of an
+		// undefined session), escaping this try/catch. The DB token
+		// above is already revoked and the session destroy below runs
+		// regardless.
+		const hasPassportSession =
+			typeof req.isAuthenticated === "function"
+				? req.isAuthenticated()
+				: !!req.session?.passport?.user;
+		if (hasPassportSession && typeof req.logout === "function") {
 			req.logout(() => {
 				// Intentionally empty: callback errors must not block logout.
 			});
@@ -324,9 +334,13 @@ router.post("/logout", logoutHandler);
  * Rotate an opaque token: the presented (still-valid) token is revoked
  * and a fresh one issued. FE auto-refresh wiring is out of scope (G15).
  */
-router.post("/refresh", strictAuthLimiter, async (req: any, res) => {
+const refreshTokenHandler = async (req: any, res: any) => {
 	try {
-		const token = req.body?.token;
+		// Accept the token from the body (G14 contract) or from the auth
+		// header (G15 FE sends it via the x-auth-token interceptor).
+		const header = req.headers?.["x-auth-token"];
+		const token =
+			req.body?.token ?? (typeof header === "string" ? header : undefined);
 		if (typeof token !== "string" || token.length === 0) {
 			return res
 				.status(401)
@@ -342,7 +356,12 @@ router.post("/refresh", strictAuthLimiter, async (req: any, res) => {
 	} catch (error) {
 		return res.status(500).json({ msg: "Server error" });
 	}
-});
+};
+
+router.post("/refresh", strictAuthLimiter, refreshTokenHandler);
+// G15 surface alias: the REST redesign documented POST /auth/token/refresh.
+// Both paths run the same opaque-token rotation (G14 model).
+router.post("/token/refresh", strictAuthLimiter, refreshTokenHandler);
 
 /**
  * Sign in with email and password then returns an opaque token
