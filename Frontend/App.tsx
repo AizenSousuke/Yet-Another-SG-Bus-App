@@ -5,6 +5,7 @@ import { Linking, ToastAndroid } from "react-native";
 import {
 	GetSettings,
 	CheckTokenExpiry,
+	ExchangeAuthCode,
 	SetInterceptorsForAxiosInstance,
 	getStoredToken,
 	setStoredToken,
@@ -114,25 +115,51 @@ const App = () => {
 
 	const _handleURL = async (event: any) => {
 		try {
-			const token: string | undefined = event.url
-				?.split("token=")[1]
+			const url: string = event?.url ?? "";
+			const rawCode: string | undefined = url
+				.split("code=")[1]
 				?.split("#_=_")[0]
 				?.split("&")[0];
-			if (token) {
-				await setStoredToken(token.toString());
-
-				// Save token
-				store.dispatch(loggedIn(true));
-				store.dispatch(setToken(token));
-
-				// Get settings data
-				await _getData(token);
+			if (!rawCode) {
+				return;
 			}
-		} catch (error: any) {
-			ToastAndroid.show(
-				error?.message ?? String(error),
-				ToastAndroid.SHORT
-			);
+			let code = rawCode;
+			try {
+				code = decodeURIComponent(rawCode);
+			} catch {
+				// Keep the raw value; the exchange will fail closed.
+			}
+
+			// One-time code exchange (60s TTL, single-use). Store the
+			// token before the expiry check so the request interceptor
+			// can read it from secure storage.
+			const token = await ExchangeAuthCode(code);
+			await setStoredToken(token);
+
+			if (await _checkTokenExpiry(token)) {
+				await clearStoredToken();
+				store.dispatch(setToken(null));
+				store.dispatch(loggedIn(false));
+				ToastAndroid.show("Please re-login.", ToastAndroid.SHORT);
+				return;
+			}
+
+			// Save token
+			store.dispatch(loggedIn(true));
+			store.dispatch(setToken(token));
+
+			// Get settings data (401 clears the token; other errors
+			// preserve the existing lists — see _getData).
+			await _getData(token);
+		} catch {
+			// Fail closed on exchange/storage failure: drop any stored
+			// token and show the logged-out path. Settings lists are
+			// never wiped here. Do not log the error — its request
+			// config contains the one-time code.
+			await clearStoredToken();
+			store.dispatch(setToken(null));
+			store.dispatch(loggedIn(false));
+			ToastAndroid.show("Please re-login.", ToastAndroid.SHORT);
 		}
 	};
 

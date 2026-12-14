@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { RefreshControl, View, Text } from "react-native";
 import { ScrollView } from "react-native-gesture-handler";
 import BusStopSaved from "../components/BusStopSaved";
@@ -8,6 +8,7 @@ import { RootState } from "../redux/store";
 const GoingOut = (props: any) => {
 	const isLoading = useSelector((state: RootState) => state.home.isLoading);
 	const goingOut = useSelector((state: RootState) => state.busStop.goingOut);
+	const [refreshKey, setRefreshKey] = useState(0);
 	return (
 		<ScrollView
 			refreshControl={
@@ -15,6 +16,7 @@ const GoingOut = (props: any) => {
 					refreshing={isLoading}
 					onRefresh={() => {
 						console.log("Refreshing");
+						setRefreshKey((key) => key + 1);
 						props.updateSettings();
 					}}
 				></RefreshControl>
@@ -30,6 +32,7 @@ const GoingOut = (props: any) => {
 					return (
 						<BusStopSaved
 							key={index}
+							refreshKey={refreshKey}
 							code={key.busStop.busStopCode}
 							GoingOut={true}
 							// TODO: Add the busServices here

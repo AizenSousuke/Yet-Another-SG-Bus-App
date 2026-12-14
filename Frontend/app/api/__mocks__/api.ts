@@ -1,3 +1,4 @@
+export const ExchangeAuthCode = jest.fn().mockResolvedValue("mock-token");
 export const GetBusStopByCode = jest.fn().mockResolvedValue({
     busStop: {
         busStopCode: "44221",

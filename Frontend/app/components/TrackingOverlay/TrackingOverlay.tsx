@@ -7,6 +7,10 @@ import ColourScheme from "../../settings/colourScheme.json";
 import { ScrollView } from "react-native-gesture-handler";
 import { TrackBusAtBusStop, UntrackBusAtBusStop } from "../../api/api";
 
+// Type-only cast: installed react-native-elements types omit `children`
+// on CardProps, though Card renders children at runtime.
+const CardAny = Card as any;
+
 interface ITrackingOverlay {
 	trackingVisible: boolean;
 	setTrackingVisible: Function;
@@ -85,7 +89,7 @@ const TrackingOverlay = ({
 						}
 						backgroundColor={ColourScheme.header}
 					/>
-					<Card containerStyle={{ flex: 1, margin: 0 }}>
+					<CardAny containerStyle={{ flex: 1, margin: 0 }}>
 						<Card.Title>
 							Tracking these buses for this bus stop:
 						</Card.Title>
@@ -136,7 +140,7 @@ const TrackingOverlay = ({
 								)}
 							</ScrollView>
 						</View>
-					</Card>
+					</CardAny>
 				</SafeAreaView>
 			</Overlay>
 		</Pressable>

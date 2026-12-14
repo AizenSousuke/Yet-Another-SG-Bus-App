@@ -50,7 +50,7 @@ dev-nik-ai/                        repo root
 │   ├── jest.config.js             ts-jest, global Prisma test setup/teardown
 │   ├── tsconfig.json, package.json, yarn.lock   (no name/version/engines; outDir dist/, strict off)
 │   ├── classes/                   PrismaSingleton.ts (exports shared PrismaClient; old class commented out),
-│   │                              StandardAPIResponse/Error (unused field-only classes)
+│   │                              (former unused response-shape classes deleted in G11 — see §13)
 │   ├── interfaces/                IUser (active but unused)
 │   ├── middleware/                auth.ts (DB token lookup — the only guard in use) (+ auth.test.ts);
 │   │                              isLoggedIn.ts (DEAD CODE, never imported)
@@ -58,7 +58,8 @@ dev-nik-ai/                        repo root
 │   ├── prisma/                    Prisma schema-per-model files (8 models) + seed.ts (see §3.3)
 │   ├── routes/api/                auth(7), users(3), settings(8), busstops(5), busroutes(3), busservices(1), bus(1), admin(2)
 │   ├── tests/                     prisma-environment-setup/teardown (global Jest hooks — teardown likely broken)
-│   └── util/                      Util (delay only), ErrorUtil (CatchError), TestUtility (Mongoose-era test helper)
+│   └── util/                      Util (delay only), ErrorUtil (CatchError), TestUtility (Mongoose-era test helper),
+│                                  logger (pino, redacted), envelope (msg/error/requestId), pagination (limit/offset/sort/order)
 └── Frontend/                      Expo / React Native app
     ├── index.js                   TRUE entry: Redux Provider + PersistGate + registerRootComponent
     ├── App.tsx                    component inside index.js: token load/expiry, deep-link login, contexts, nav stack
@@ -101,12 +102,22 @@ dev-nik-ai/                        repo root
 - Prisma access: shared `PrismaClient` instance exported from `classes/PrismaSingleton.ts`
   (global-cached outside production, `log: ["error","warn"]`); the old singleton class is commented out (lines 1–31).
 
-**Auth model (verified, differs from JWT intuition):** `middleware/auth.ts` does **not** verify JWT signatures
-(the `jwt.verify` block is commented out). It reads the `x-auth-token` header, looks it up as
-`prisma.user.findUnique({ where: { token } })`, and checks `tokenExpiryDate > now`; sets `req.user` to the
-full Prisma user. JWTs signed in `POST /api/auth/signin` / `POST /api/users` are merely stored as `user.token`.
-Only **10 endpoints are guarded**: `GET /api/auth/`, all 8 `/api/settings*`, `PATCH /api/admin/setAdmin`.
-Facebook routes use Passport instead. `middleware/isLoggedIn.ts` is dead code (never imported).
+**Auth model (G14 — opaque hashed tokens):** `middleware/auth.ts` SHA-256-hashes the presented
+`x-auth-token` header and looks it up in `AuthToken` (`Backend/prisma/authtoken.prisma`, include user,
+check `expiresAt`); sets `req.user` + `req.authToken`. `Backend/util/tokens.ts` issues random 32-byte
+secrets and stores only their hash (`issueToken`/`verifyToken`/`revokeToken`/`rotateToken`, expiry from
+`TOKEN_EXPIRY_DAYS` env → config → 1 day). Signin, register (`POST /api/users`) and the Facebook callback
+issue opaque tokens via that util — response shape `{token}` is unchanged, so the FE (opaque strings in
+`x-auth-token` / `{code}`→`{token}` exchange) needs zero changes. `POST /auth/refresh` rotates (revoke +
+issue; FE auto-refresh is out of scope), logout revokes the presented token, `checkTokenExpiry` does the
+hashed lookup. Passwords are Argon2id (legacy bcrypt hashes are rehashed on successful login; accounts
+with `password: ""` — Facebook users — get a generic 401 before any compare). **Migration impact:**
+legacy plaintext `User.token` values are rejected with no fallback — every existing session must re-login;
+the `User.token`/`refreshToken`/`tokenExpiryDate` columns remain but receive no credential writes (logout
+only nulls the legacy token). JWT signing/verification is removed from auth paths (the `jsonwebtoken`
+dependency is left installed, unused). Only **10 endpoints are guarded**: `GET /api/auth/`, all 8
+`/api/settings*`, `PATCH /api/admin/setAdmin`. Facebook routes use Passport instead.
+`middleware/isLoggedIn.ts` is dead code (never imported).
 
 ### 3.2 Routes (mounted in `server.ts`) — 30 endpoints under `/api` + root health route
 
@@ -125,7 +136,7 @@ Facebook routes use Passport instead. `middleware/isLoggedIn.ts` is dead code (n
 ⚠️ Likely bug: `GET /api/auth/` reads `req.user.UserId` (`auth.ts:25`) but the middleware sets a Prisma user
 whose PK is `id` → likely 500 *(unverified at runtime)*. `settings.ts` imports `Direction` from
 `Frontend/app/classes/Enums` (backend→frontend source import). Several settings handlers lack try/catch.
-Shared shapes `StandardAPIResponse`/`StandardAPIError` and `Util.delay` exist but the two classes are **unused**.
+Shared response shapes are the `util/envelope.ts` helpers (`sendError`/`sendList`, additive `{msg, error, requestId}`; see §13 G11 note) and `Util.delay`; the former field-only response-shape classes were deleted in G11.
 
 ### 3.3 Data layer — Prisma active, Mongoose dead (verified)
 - **Prisma 6** (`Backend/prisma/`): `schema.prisma` = generator (`prismaSchemaFolder` preview) + datasource
@@ -140,7 +151,7 @@ Shared shapes `StandardAPIResponse`/`StandardAPIError` and `Util.delay` exist bu
   `routes/api/admin.ts` and BusRoutes via `routes/api/busroutes.ts` (LTA pagination: `$skip` 500 ×2 parallel,
   100ms delay; helpers now **throw** on fetch errors instead of returning an empty page). **All fetching,
   deduping (by business key), coordinate coercion/validation and orphan-route filtering happen before any
-  write**; an empty dataset aborts before touching the DB. The `2dsphere` index is created on collection
+  write**; an empty dataset aborts before touching the DB. **PlannedBusRoutes decision (2026-12-13):** the seed fetches `fetchAllPlannedBusRoutes()` and logs total vs `EffectiveDate <= today` vs future counts only — deliberately no new Prisma model/table and no insertion into live `BusRoute` (a schema migration is a separate decision); any future surfacing must gate on `EffectiveDate <= today`, keeping future-dated rows hidden. The `2dsphere` index is created on collection
   **`BusStop`** (exact case — was `busStop`, a silent no-op bug) via `$runCommandRaw`, outside any
   transaction. Writes are per-collection `deleteMany` + chunked `createMany` (1,000 rows/chunk, each chunk
   its own short transaction) — **no outer interactive transaction** (MongoDB aborts >60s/~1,000-doc
@@ -164,7 +175,13 @@ Shared shapes `StandardAPIResponse`/`StandardAPIError` and `Util.delay` exist bu
   service running `init-mongo.sh` (`rs.initiate` with member `127.0.0.1:27017`, then wait for PRIMARY).
   The init service exists because the 8.0 image's entrypoint starts its initdb temp server **without**
   replication, so `/docker-entrypoint-initdb.d` scripts cannot `rs.initiate` (verified against 8.0.40
-  logs, 2026-12-10). No auth (dev-only, loopback-bound).
+  logs, 2026-12-10). No auth (dev-only, loopback-bound). A one-off `mongo-seed` service (`Dockerfile.seed`,
+  Node 22 + `prisma generate` baked in, `config/`+`.env` dockerignored) runs `prisma/seed.ts` on every
+  `compose up` once Mongo is healthy + init completed, using `directConnection=true` (the RS member
+  advertises `127.0.0.1:27017` for the host backend, unreachable in-network); its db name must match
+  `DATABASE_URL` in `Backend/.env` and the LTA key interpolates from there. Startup order: `compose up`
+  (wait for `mongo-seed` exit 0) → backend → frontend. Skip seeding with
+  `docker compose up -d mongodb mongo-init`.
 
 ### 3.4 Backend tests (Jest + ts-jest) — several stale/broken *(reasoned from source, not run)*
 - Global setup (`tests/prisma-environment-setup.ts`): in-memory 2-node replica set, rewrites `DATABASE_URL`,
@@ -186,6 +203,14 @@ Shared shapes `StandardAPIResponse`/`StandardAPIError` and `Util.delay` exist bu
 as direct `config.X` properties, the rest via `config.get(...)`. Env-only: `DATABASE_URL` (Prisma), `PORT`,
 `NODE_ENV`. Env var casing is inconsistent (`mongoURI`, `jwtSecret`, `LTADataMallAPI` camelCase).
 Without `Backend/config/` the `config` package fails at import.
+
+> **Boot/env note (2026-12-13, G10/G5):** `Backend/util/env.ts` now zod-validates env at import (fail-fast
+> outside test, field names only; `process.env` → legacy `config` fallback) and `server.ts` reads PORT,
+> session secret (`SESSION_SECRET` only, distinct from `JWT_SECRET`), CORS origins, Facebook config and
+> `TOKEN_EXPIRY_DAYS` from it. `db.ts` `connectDB` is a no-op (Prisma connects lazily; no Mongoose boot gate,
+> no URI logging). 404/error handlers return the additive `{msg, error:{code,message}, requestId}` envelope.
+> Sessions default to in-memory `MemoryStore` (single-instance dev only); `SESSION_STORE=mongo` + `DATABASE_URL`
+> wires `connect-mongo` (lazy, falls back to memory). §3.1/§3.3/§3.5 above predate this for those points.
 
 ---
 
@@ -296,7 +321,7 @@ Without `Backend/config/` the `config` package fails at import.
 - **Prisma-only persistence; Mongoose is vestigial** (startup connect + commented-out models + stale test helpers).
   `db.ts` even logs the raw connection string. Session uses in-memory `MemoryStore`.
 - **Auth is DB token lookup, not JWT verification**; `isLoggedIn.ts`, legacy Redux, `UserData`/`SettingsData`,
-  `useLocalStorage`, `BusStopDetails` screen, `StandardAPI*` classes are all dead code (verified by grep/read).
+  `useLocalStorage`, `BusStopDetails` screen are all dead code (verified by grep/read); the former response-shape classes were deleted in G11 (§13).
 - **Frontend dead/mismatched API calls**: `TrackBusAtBusStop` (singular `/setting`, never called, overlay stub),
   `GetBus` (no backend route), `GetBusStopList` (missing `?code=`).
 - **Broken root scripts** (`server.js` targets, lowercase dirs, dead `emulator`), **stale deploy** (Procfile,
@@ -305,7 +330,7 @@ Without `Backend/config/` the `config` package fails at import.
   `models/Settings.test.ts`, likely-broken global teardown, Unix-only global setup; Frontend slice/screen tests
   asserting old shapes. Watch-mode `yarn test` scripts in both packages (one-shot: `npx jest --watchAll=false`).
 - **Seed cascade risk**: delete-all refresh + `onDelete: Cascade` may wipe saved user settings *(inferred, unverified)*.
-- Extensive `console.log` throughout backend/frontend (pre-existing style — don't add more in new code).
+- Backend `console.*` was extensive (pre-existing style); G11 (§13) replaced it with the redacted pino logger in `server.ts` and the routes it touched — remaining `console.*` survives only in untouched areas (FE untouched, seed/scripts/tests). Don't add new `console.*` in backend code.
   Backend→frontend import (`settings.ts` importing `Direction` from `Frontend/`) is an existing coupling to be aware of.
 
 ## 8. Runbook (corrected from README)
@@ -320,6 +345,8 @@ Without `Backend/config/` the `config` package fails at import.
 yarn install                                   # root postinstall installs Backend + Frontend too
 # DB (single-node replica set; mongo-init initiates it, healthcheck gates on PRIMARY):
 docker compose -f Backend/docker-compose-mongo.yml up -d --wait
+# …or the whole stack in order (Docker → compose incl. mongo-seed → backend → emulator → Expo):
+yarn start-local                                     # scripts/start-local.mjs; Ctrl+C stops backend+frontend only
 # ⚠️ Switching from the old compose (container-layer data, no volume) to this named volume orphans the
 #    old container's data — re-seed after switching. Old container: `docker stop mongodb` first (port clash).
 cd Backend && yarn generate && yarn db && yarn seed   # seed itself creates the 2dsphere index on "BusStop"
@@ -342,7 +369,7 @@ every area by direct reads only — no shell/git/commands — and wrote partials
 Corrections: `POST /api/auth/signin` (not `POST /`); `PUT /api/settings/update/all` exists (no `PUT /`);
 `GET /api/settings` returns 200 `{settings:null}` when empty; `PATCH /api/admin/setAdmin` (not `PATCH /…`);
 `GET /api/busstops/:code` proxies LTA (not DB); `isLoggedIn.ts` dead; `authMiddleware` = DB token lookup,
-JWT never verified; `PrismaSingleton` exports a client (class commented out); `StandardAPI*` unused.
+JWT never verified; `PrismaSingleton` exports a client (class commented out); the former response-shape classes were unused (deleted in G11, §13).
 Flagged likely bugs *(unverified at runtime)*: `GET /api/auth/` `req.user.UserId` vs Prisma `id`;
 `PATCH /setAdmin` `IsAdmin` vs `isAdmin` (always 403); track/untrack ignore GoingHome; several handlers lack try/catch.
 
@@ -488,3 +515,77 @@ MongoDB unique indexes are non-sparse, so **only one user document may omit eith
 such user fails with P2002 (caught by the integration test). Production user creation should always set
 both, or the schema needs a sparse-index workaround. Stage 2 (separate change): business-key `@@unique`s
 (`BusService`, `BusRoute`) + upsert-based seeding to preserve user settings, fetcher extraction.
+
+## 13. Implementation note (2026-12-13) — G11 contract, logging, pagination (Sprint 1, Backend)
+
+- **Response envelope (`Backend/util/envelope.ts`)**: `sendError(res, status, code, message)` →
+  `{ msg: message, error: { code, message }, requestId }` (`msg` preserved — the FE reads it;
+  `requestId` from `res.locals.requestId`/`req.id`, set by the Sprint-0 request-id middleware, also
+  echoed as `X-Request-Id`). `sendList(res, key, rows, total, pagination, {msg?, status?})` →
+  `{ [key]: rows, total, pagination: { limit, offset, sort, order }, error: null, requestId, msg? }`
+  for the paginated list endpoints below. Existing payload keys (`users`, `services`, `routes`,
+  `details`, `data`) keep the same value type/shape when no pagination params are given; the only
+  changes are the additive `total`/`pagination`/`error`/`requestId` fields and the universal
+  `limit <= 100` cap. The former unused response-shape classes in `Backend/classes/` were deleted
+  (zero references; the envelope helpers replace them).
+- **Pagination (`Backend/util/pagination.ts`)**: `?limit=` (default **100**, clamped 1..100;
+  non-numeric/non-integer → 400 `invalid_pagination`), `?offset=` (default 0, ≥0 else 400),
+  `?sort=` (per-endpoint whitelist only — unknown → 400; never interpolated into Prisma `orderBy`
+  unchecked), `?order=asc|desc` (default `asc`, case-insensitive). Applied with Prisma
+  `take`/`skip`/`orderBy` + a `count` for `total` on: `GET /users` (sort ⊥ `createdAt`;
+  whitelist `id,name,email,createdAt,updatedAt`), `GET /busservices/` (`serviceNo`;
+  `serviceNo,operator,direction,category,originCode,destinationCode`),
+  `GET /busroutes/:serviceNo` and `GET /busroutes/:serviceNo/:busStopCode` (and `GET /busroutes/`,
+  same contract; default `distance`; whitelist `distance,serviceNo,busStopCode,stopSequence,direction,operator,wd_firstBus,wd_lastBus,sat_firstBus,sat_lastBus,sun_firstBus,sun_lastBus`),
+  `GET /settings/busStop/details/:direction/:code` (its `busRoute` page; default `serviceNo`;
+  whitelist `serviceNo,busStopCode,stopSequence,distance,direction,operator`; response key `data`),
+  and `GET /busstops/search?term=` (`details` key; `$match`+`$sort`+`$facet` aggregate, default
+  `busStopCode`; whitelist `busStopCode,roadName,description,createdAt,updatedAt`).
+  `GET /busstops/:code` (single-stop LTA lookup) and `GET /busstops/nearest` (already limited) are
+  unchanged. Collection-empty lists now return **200** with an empty array + `total: 0` (the dead
+  404-on-empty branches were deleted); creates that returned 201 (`POST /busstops`) stay 201.
+  No route paths changed, no legacy response keys removed (Sprint-2 G15 redesign is separate).
+- **Logging (`Backend/util/logger.ts`, pino)**: default-exported pino instance; every request gets
+  a child logger with `requestId` (`req.log`, attached alongside the Sprint-0 `req.id` middleware;
+  completion logged as method/path/status/duration only — no query string or headers).
+  Redaction (`[Redacted]`) covers `req.headers.authorization`, `req.headers["x-auth-token"]`,
+  `*.token`, `*.password`, `*.AccountKey`, `*.secret`, `*.code` (auth codes) and case variants —
+  via pino redact paths **plus** a formatter that deep-redacts plain objects at any depth,
+  case-insensitively (so `**` nesting and `Token`/`PASSWORD` spellings are covered; `busStopCode`
+  is unaffected). `console.*` was replaced with logger calls in `server.ts` and the touched routes
+  (`users`, `busservices`, `busroutes`, `busstops` search, settings details) — error logs carry
+  `errMessage` only, never tokens/secrets. Level: `LOG_LEVEL` env, else `silent` under
+  `NODE_ENV=test`, else `info`.
+- **Verified (2026-12-13)**: `tsc --noEmit` adds zero errors over the 10-error stale-test baseline;
+  new unit suites `Backend/tests/pagination.test.ts` + `Backend/tests/logger-redact.test.ts` pass
+  under a temp jest config bypassing the DB globalSetup (see the G11 worker report for exact runs).
+
+## 14. Implementation note (2026-12-13) — G12 shared schemas / OpenAPI / generated types
+
+- **`shared/schemas/`** (repo root): neutral zod schemas mirroring the **current** wire formats
+  (capitalised bodies, `{msg}` responses) — `direction` (zod-free enum), `pagination` (G11 contract:
+  `limit` 1..100 default 100, `offset` ≥0 default 0, `sort`, `order=asc|desc`), `auth`, `settings`,
+  `busstops`, plus inferred types. Single source for the generator, the BE `settings.ts` import, the
+  FE `Enums.ts` re-export, and `Backend/tests/shared-schemas.test.ts` (17/17 passing).
+- **Zod resolution:** no workspaces/hoisting here, so a bare `zod` import inside `shared/` resolves in
+  no consumer (verified 2026-12-13: no ancestor `node_modules` contains zod) — schema files import the
+  Backend copy by relative path (`../../Backend/node_modules/zod`). `direction.ts` stays zod-free so
+  RN/Metro never bundles the validator runtime for the two-value enum (`DirectionSchema` lives in
+  `settings.ts`, re-exported from `index.ts`).
+- **`Backend/openapi.yaml`** (committed, generated): OpenAPI 3.1, 32 operations under `/api`; request
+  bodies via zod v4 native `z.toJSONSchema`; responses keep legacy keys + additive G11 envelope
+  (`error{code,message}`, `requestId`) and list fields (`total`, `pagination`). Regenerate with
+  `node Backend/scripts/generate-openapi.mjs` (deterministic — re-runs byte-identical), then
+  `yarn generate:api` in `Frontend/` for `app/api/generated/types.ts` (openapi-typescript; additive —
+  hand-written `app/api/api.ts` unchanged). `node Backend/scripts/check-api-drift.mjs` exits 1 on
+  stale YAML or stale FE types (G13 CI entrypoint).
+- **Direction unification:** `Frontend/app/classes/Enums.ts` re-exports the shared enum (name/values
+  identical); `Backend/routes/api/settings.ts` imports it instead of its local copy (`DIRECTION_FIELD`
+  untouched).
+- **Metro:** `watchFolders = [repoRoot]` in `Frontend/metro.config.js` — required, verified:
+  `npx expo export --platform android` fails "Unable to resolve module
+  ../../../shared/schemas/direction" without it and succeeds with it.
+- **Deps added** (junctioned main-checkout `node_modules`): BE devDep `js-yaml` 3.14.1 (promoted from
+  transitive); FE `zod` 4.6.7 + devDep `openapi-typescript` 7.13.0. No `zod-to-json-schema` dep (zod v4
+  native). Verified (G12 worker, pre-merge baselines): drift exit 0 (tamper → exit 1),
+  generator ×2 byte-identical.

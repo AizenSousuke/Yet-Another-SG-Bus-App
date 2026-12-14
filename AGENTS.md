@@ -108,6 +108,7 @@ cd Frontend && yarn install
 # run — ⚠️ root `yarn start` / `yarn backend` are BROKEN (target missing server.js)
 cd Backend && yarn start     # API :8080 (nodemon + TS) — the working backend entry
 yarn frontend                # adb reverse + Expo dev-client (Android)
+yarn start-local             # full stack in order: Docker Desktop if closed → compose up (mongo+init+seed, waits for seed) → backend :8080 → emulator → Expo :8081 (scripts/start-local.mjs); add --reuse-mongo to skip compose+seed when the mongo container is already running
 
 # backend DB lifecycle (Git Bash/WSL on Windows — scripts use rm/cat)
 docker compose -f Backend/docker-compose-mongo.yml up -d   # replica set auto-initiated (prefer over README docker run)

@@ -38,5 +38,33 @@ services:
                 condition: service_started
         restart: "no"
 
+    # One-off: seeds static LTA data (BusStop/BusService/BusRoute) via
+    # prisma/seed.ts on every `compose up`, after Mongo is healthy and the
+    # replica set is initiated. Fetch failures / the seed sanity gate abort
+    # before any writes, so a bad LTA key or outage never truncates data.
+    # Start the stack (seed included), wait for this service to exit 0, then
+    # start the backend/frontend on the host. To skip seeding on a given
+    # startup: docker compose up -d mongodb mongo-init
+    # The LTA key is interpolated from Backend/.env (compose project env) or
+    # the shell environment — never baked into the image.
+    mongo-seed:
+        build:
+            context: .
+            dockerfile: Dockerfile.seed
+        depends_on:
+            mongodb:
+                condition: service_healthy
+            mongo-init:
+                condition: service_completed_successfully
+        environment:
+            # directConnection: single-node RS advertises 127.0.0.1:27017
+            # (for the host backend), which is unreachable in-network — the
+            # seed must connect straight to the `mongodb` hostname instead.
+            # The db name must match DATABASE_URL in Backend/.env.
+            DATABASE_URL: mongodb://mongodb:27017/yasgbadocker?directConnection=true
+            LTA_API_KEY: ${LTA_API_KEY:-}
+            LTADataMallAPI: ${LTADataMallAPI:-}
+        restart: "no"
+
 volumes:
     mongo-data:

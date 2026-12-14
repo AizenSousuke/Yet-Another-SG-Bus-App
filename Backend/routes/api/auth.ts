@@ -3,12 +3,21 @@ import express from "express";
 const router = express.Router();
 import authMiddleware from "../../middleware/auth";
 import bcrypt from "bcryptjs";
+import argon2 from "argon2";
 import config from "config";
-import jwt from "jsonwebtoken";
 import { check, validationResult } from "express-validator";
 import passport from "passport";
 import { rateLimit } from "express-rate-limit";
+import { randomBytes, createHash } from "crypto";
 import prisma from "../../classes/PrismaSingleton";
+import {
+	ARGON2ID_OPTIONS,
+	hashPassword,
+	issueToken,
+	lookupToken,
+	revokeToken,
+	rotateToken,
+} from "../../util/tokens";
 
 // Strict limiter for credential/token-check endpoints
 const strictAuthLimiter = rateLimit({
@@ -17,6 +26,87 @@ const strictAuthLimiter = rateLimit({
 	standardHeaders: true,
 	legacyHeaders: false,
 });
+
+// Token lifetime now lives in util/tokens (single resolver shared with
+// AuthToken expiry); re-exported here for existing importers/tests.
+export { getTokenExpirySeconds } from "../../util/tokens";
+
+function getFrontendLink(): string {
+	if (process.env.FRONTEND_LINK) {
+		return process.env.FRONTEND_LINK;
+	}
+	try {
+		return String(config.get("FRONTEND_LINK") ?? "");
+	} catch {
+		return "";
+	}
+}
+
+// One-time deep-link codes for the Facebook callback redirect (G6).
+// In-memory, single-instance only: codes are lost on restart/redeploy and
+// are not shared across replicas. That is acceptable for a 60s single-use
+// code; move to a shared store (e.g. Redis) if this ever runs multi-instance.
+// Keys are SHA-256(code) hex digests — raw codes are never stored or logged.
+export const EXCHANGE_CODE_TTL_MS = 60_000;
+
+type ExchangeEntry = { token: string; expiresAt: number };
+
+export const exchangeCodes = new Map<string, ExchangeEntry>();
+
+export function hashExchangeCode(code: string): string {
+	return createHash("sha256").update(code).digest("hex");
+}
+
+export function pruneExpiredExchangeCodes(now: number = Date.now()): void {
+	exchangeCodes.forEach((entry, key) => {
+		if (entry.expiresAt <= now) {
+			exchangeCodes.delete(key);
+		}
+	});
+}
+
+export function storeExchangeCode(
+	token: string,
+	now: number = Date.now()
+): string {
+	pruneExpiredExchangeCodes(now);
+	const code = randomBytes(32).toString("hex");
+	exchangeCodes.set(hashExchangeCode(code), {
+		token,
+		expiresAt: now + EXCHANGE_CODE_TTL_MS,
+	});
+	return code;
+}
+
+export function consumeExchangeCode(
+	code: unknown,
+	now: number = Date.now()
+): string | undefined {
+	if (typeof code !== "string" || code.length === 0) {
+		return undefined;
+	}
+	pruneExpiredExchangeCodes(now);
+	const key = hashExchangeCode(code);
+	const entry = exchangeCodes.get(key);
+	// Single-use: delete on first presentation, expired or not.
+	exchangeCodes.delete(key);
+	if (!entry || entry.expiresAt <= now) {
+		return undefined;
+	}
+	return entry.token;
+}
+
+export const exchangeHandler = (req: any, res: any) => {
+	try {
+		const token = consumeExchangeCode(req.body?.code);
+		if (!token) {
+			return res.status(401).json({ msg: "Invalid or expired code" });
+		}
+		return res.status(200).json({ token });
+	} catch {
+		return res.status(500).json({ msg: "Server error" });
+	}
+};
 
 router.get('/test', async (req: any, res) => {
 	return res.status(200).json("OK");
@@ -68,27 +158,62 @@ router.get(
 		scope: ["email"],
 	}),
 	(req: any, res) => {
-		req.session.save(async (error) => {
-			// Update user token
-			await prisma.user.update({
-				where: {
-					email: req.user.email
-				},
-				data: {
-					token: req.user.token
+		const issueCodeAndRedirect = async () => {
+			try {
+				if (!req.user?.email) {
+					throw new Error("Missing authenticated user");
 				}
-			});
+				// Issue a fresh opaque token for this user (its hash is
+				// stored in AuthToken; the Facebook access token is
+				// never persisted as a credential).
+				let userId: string | undefined = req.user.id;
+				if (!userId) {
+					const dbUser = await prisma.user.findUnique({
+						where: { email: req.user.email },
+					});
+					userId = dbUser?.id;
+				}
+				if (!userId) {
+					throw new Error("Missing authenticated user");
+				}
+				const opaqueToken = await issueToken(userId, "facebook");
 
-			const redirectURL =
-				(process.env.FRONTEND_LINK ?? config.FRONTEND_LINK) +
-				`?token=${req.user.token}`;
-			return res.status(302).redirect(
-				// Redirect back to app
-				redirectURL
-			);
-		});
+				// Never put the token in the URL: hand the app a one-time
+				// code instead, exchanged once at POST /auth/exchange.
+				const code = storeExchangeCode(opaqueToken);
+				const redirectURL = getFrontendLink() + `?code=${code}`;
+				return res.status(302).redirect(
+					// Redirect back to app
+					redirectURL
+				);
+			} catch {
+				if (!res.headersSent) {
+					return res.status(500).json({ msg: "Server error" });
+				}
+			}
+		};
+
+		try {
+			if (typeof req.session?.save === "function") {
+				req.session.save(() => {
+					void issueCodeAndRedirect();
+				});
+			} else {
+				void issueCodeAndRedirect();
+			}
+		} catch {
+			if (!res.headersSent) {
+				return res.status(500).json({ msg: "Server error" });
+			}
+		}
 	}
 );
+
+/**
+ * Exchange a one-time deep-link code for the session token it was issued
+ * with. Single-use; valid for 60s. See the in-memory store note above.
+ */
+router.post("/exchange", strictAuthLimiter, exchangeHandler);
 
 /**
  * Check token expiry endpoint
@@ -101,18 +226,14 @@ router.get("/checkTokenExpiry", strictAuthLimiter, async (req: any, res) => {
 				.json({ msg: "Token has expired", expired: true });
 		}
 
-		const user = await prisma.user.findFirst({
-			where: {
-				token: req.header("x-auth-token"),
-			}
-		});
+		const authToken = await lookupToken(req.header("x-auth-token"));
 
-		if (!user) {
+		if (!authToken?.user) {
 			return res.status(200).json({ msg: "Cannot find user", expired: true });
 		}
 
 		const DateToday = new Date(Date.now());
-		const ExpiryDate = new Date(user.tokenExpiryDate);
+		const ExpiryDate = new Date(authToken.expiresAt);
 		if (DateToday > ExpiryDate) {
 			return res
 				.status(200)
@@ -130,38 +251,57 @@ router.get("/checkTokenExpiry", strictAuthLimiter, async (req: any, res) => {
 /**
  * Logs the current user out
  */
-const logoutHandler = async (req: any, res) => {
-	// Revoke the DB token when we can resolve a user (session user or
-	// x-auth-token header). GET /logout may be unauthenticated, so this
-	// is best-effort and must never crash the handler.
+export const logoutHandler = async (req: any, res) => {
+	// Revoke the presented opaque token when we can resolve a user
+	// (session user or x-auth-token header). GET /logout may be
+	// unauthenticated, so this is best-effort and must never crash.
 	try {
+		const presentedToken =
+			typeof req.header === "function"
+				? req.header("x-auth-token")
+				: undefined;
 		let email = req.user?.email;
-		if (!email) {
-			const token = req.header("x-auth-token");
-			if (token) {
-				const userByToken = await prisma.user.findUnique({
-					where: { token: token },
-				});
-				email = userByToken?.email;
+		if (!email && presentedToken) {
+			try {
+				const row = await lookupToken(presentedToken);
+				email = row?.user?.email;
+			} catch {
+				// Best-effort resolution only.
+			}
+		}
+		if (presentedToken) {
+			try {
+				await revokeToken(presentedToken);
+			} catch {
+				// Best-effort revocation; session destroy below still runs.
 			}
 		}
 		if (email) {
-			await prisma.user.update({
-				where: { email: email },
-				data: {
-					token: null,
-					tokenExpiryDate: new Date(Date.now() - 1000),
-				},
-			});
+			try {
+				// Clear any legacy plaintext-token column for this user.
+				await prisma.user.update({
+					where: { email: email },
+					data: {
+						token: null,
+						tokenExpiryDate: new Date(Date.now() - 1000),
+					},
+				});
+			} catch {
+				// Best-effort legacy cleanup only.
+			}
 		}
 	} catch (error) {
 		// Best-effort token revocation; still destroy the session below.
 	}
 
-	// Destroy session best-effort
+	// Destroy session best-effort. Passport >=0.6 requires this callback;
+	// its error (if any) is ignored — DB revocation above already happened
+	// and the session destroy + response below must still run.
 	try {
 		if (typeof req.logout === "function") {
-			req.logout(() => {});
+			req.logout(() => {
+				// Intentionally empty: callback errors must not block logout.
+			});
 		}
 	} catch (error) {
 		// Ignore; session destroy below is also best-effort.
@@ -181,7 +321,31 @@ router.get("/logout", logoutHandler);
 router.post("/logout", logoutHandler);
 
 /**
- * Sign in with email and password then returns jwt_token
+ * Rotate an opaque token: the presented (still-valid) token is revoked
+ * and a fresh one issued. FE auto-refresh wiring is out of scope (G15).
+ */
+router.post("/refresh", strictAuthLimiter, async (req: any, res) => {
+	try {
+		const token = req.body?.token;
+		if (typeof token !== "string" || token.length === 0) {
+			return res
+				.status(401)
+				.json({ msg: "Invalid or expired token" });
+		}
+		const newToken = await rotateToken(token);
+		if (!newToken) {
+			return res
+				.status(401)
+				.json({ msg: "Invalid or expired token" });
+		}
+		return res.status(200).json({ token: newToken });
+	} catch (error) {
+		return res.status(500).json({ msg: "Server error" });
+	}
+});
+
+/**
+ * Sign in with email and password then returns an opaque token
  */
 router.post(
 	"/signin",
@@ -213,57 +377,53 @@ router.post(
 				return res.status(401).json({ msg: "Invalid credentials" });
 			}
 
-			const isMatch = await bcrypt.compare(Password, user.password);
+			// Social-only accounts (e.g. Facebook users created with
+			// password: "") can never password-sign-in. Guard before
+			// any hash comparison of an empty stored password.
+			if (!user.password) {
+				return res.status(401).json({ msg: "Invalid credentials" });
+			}
+
+			const storedPassword: string = user.password;
+			let isMatch = false;
+			let needsRehash = false;
+			if (/^\$2[aby]\$/.test(storedPassword)) {
+				// Legacy bcrypt hash: verify, then migrate to Argon2id.
+				isMatch = await bcrypt.compare(Password, storedPassword);
+				needsRehash = isMatch;
+			} else {
+				try {
+					isMatch = await argon2.verify(storedPassword, Password);
+				} catch {
+					isMatch = false;
+				}
+				if (isMatch) {
+					try {
+						needsRehash = argon2.needsRehash(
+							storedPassword,
+							ARGON2ID_OPTIONS
+						);
+					} catch {
+						needsRehash = false;
+					}
+				}
+			}
 
 			if (!isMatch) {
 				return res.status(401).json({ msg: "Invalid credentials" });
 			}
 
-			// Return jsonwebtoken (so user can log in straightaway)
-			const payload = {
-				user: {
-					Id: user.id,
-					IsAdmin: user.isAdmin,
-				},
-			};
+			if (needsRehash) {
+				// Rehash-on-login migration to Argon2id.
+				const newHash = await hashPassword(Password);
+				await prisma.user.update({
+					where: { id: user.id },
+					data: { password: newHash },
+				});
+			}
 
-			const tokenExpiresIn = 86400;
-
-			jwt.sign(
-				payload,
-				process.env.jwtSecret ?? config.get("jwtSecret"),
-				{ expiresIn: tokenExpiresIn },
-				async (error, token) => {
-					if (error) {
-						return res.status(500).json({ msg: "Server error" });
-					}
-
-					// Calculate the token expiration date
-					const expirationDate = new Date();
-					expirationDate.setSeconds(
-						expirationDate.getSeconds() + tokenExpiresIn
-					);
-
-					try {
-						// Save token to user entity in db
-						await prisma.user.update({
-							where: {
-								email: Email,
-							},
-							data: {
-								token: token,
-								tokenExpiryDate: expirationDate,
-								// No refresh token (TODO: Need to generate it above when creating the jwt token)
-							}
-						}
-						);
-					} catch (updateError) {
-						return res.status(500).json({ msg: "Server error" });
-					}
-
-					return res.json({ token });
-				}
-			);
+			const token = await issueToken(user.id);
+			return res.json({ token });
 		} catch (error) {
 			return res.status(500).json({ msg: "Server error" });
 		}

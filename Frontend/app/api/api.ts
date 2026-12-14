@@ -5,14 +5,25 @@ import * as SecureStore from "expo-secure-store";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Direction } from "../classes/Enums";
 
-const api = process.env.BACKEND_API ?? Constants.expoConfig?.extra?.BACKEND_API;
+const api =
+	(process.env as Record<string, string | undefined>).BACKEND_API ??
+	Constants.expoConfig?.extra?.BACKEND_API;
+
+// G10-FE: surface a missing BACKEND_API in dev. Log the field name
+// only — never config values.
+if (!api && (globalThis as any).__DEV__) {
+	console.error(
+		"BACKEND_API is not configured: set extra.BACKEND_API in app.config.js."
+	);
+}
 
 export const TOKEN_KEY = "TOKEN";
 
 /**
- * Token storage: expo-secure-store is the primary store, with
- * AsyncStorage under the same TOKEN_KEY as a fallback (and as the
- * source for tokens saved by older versions before migration).
+ * Token storage: expo-secure-store is the only store for new tokens.
+ * getStoredToken performs a one-way legacy migration: a plaintext
+ * AsyncStorage value left by older versions is moved into secure
+ * storage and the plaintext copy removed.
  */
 export const getStoredToken = async (): Promise<string | null> => {
 	try {
@@ -21,26 +32,36 @@ export const getStoredToken = async (): Promise<string | null> => {
 			return token;
 		}
 	} catch {
-		// Fall through to the AsyncStorage fallback below.
+		// Fall through to the legacy migration below.
 	}
 	try {
-		return await AsyncStorage.getItem(TOKEN_KEY);
+		const legacyToken = await AsyncStorage.getItem(TOKEN_KEY);
+		if (!legacyToken) {
+			return null;
+		}
+		try {
+			await SecureStore.setItemAsync(TOKEN_KEY, legacyToken);
+			await AsyncStorage.removeItem(TOKEN_KEY);
+		} catch {
+			// Migration is best-effort; the legacy value is still
+			// returned for this session and retried next launch.
+		}
+		return legacyToken;
 	} catch {
 		return null;
 	}
 };
 
 export const setStoredToken = async (token: string): Promise<void> => {
+	// Never write the token to AsyncStorage. If secure storage is
+	// unavailable this rejects so the caller can fail closed instead
+	// of silently persisting a plaintext token.
+	await SecureStore.setItemAsync(TOKEN_KEY, token);
+	// Drop any legacy plaintext copy so it cannot go stale.
 	try {
-		await SecureStore.setItemAsync(TOKEN_KEY, token);
-		// Drop any legacy plaintext copy so it cannot go stale.
-		try {
-			await AsyncStorage.removeItem(TOKEN_KEY);
-		} catch {
-			// Best effort only; the secure-store value is authoritative.
-		}
+		await AsyncStorage.removeItem(TOKEN_KEY);
 	} catch {
-		await AsyncStorage.setItem(TOKEN_KEY, token);
+		// Best effort only; the secure-store value is authoritative.
 	}
 };
 
@@ -119,14 +140,22 @@ export const GetBusRouteData = async (busNumber: string) => {
 	return response.data;
 };
 
-export const GetBusStop = async (code: string) => {
-	const response = await instance.get(`/busstops/${encodeURIComponent(code)}`);
+export const GetBusStop = async (code: string, signal?: AbortSignal) => {
+	const response = await instance.get(
+		`/busstops/${encodeURIComponent(code)}`,
+		{ signal }
+	);
 	return response.data;
 };
 
-export const GetBusStopDetails = async (direction: string, code: string) => {
+export const GetBusStopDetails = async (
+	direction: string,
+	code: string,
+	signal?: AbortSignal
+) => {
 	const response = await instance.get(
-		`/settings/busstop/details/${encodeURIComponent(direction)}/${encodeURIComponent(code)}`
+		`/settings/busstop/details/${encodeURIComponent(direction)}/${encodeURIComponent(code)}`,
+		{ signal }
 	);
 	return response.data;
 };
@@ -141,7 +170,11 @@ export const GetBusStopByCode = async (code: string) => {
 export const GetNearbyBusStop = async (
 	longitude: number,
 	latitude: number,
-	maxDistance = process.env.MAX_DISTANCE_IN_METRES ?? Constants.expoConfig?.extra?.MAX_DISTANCE_IN_METRES ?? 100
+	maxDistance =
+		(process.env as Record<string, string | undefined>)
+			.MAX_DISTANCE_IN_METRES ??
+		Constants.expoConfig?.extra?.MAX_DISTANCE_IN_METRES ??
+		100
 ) => {
 	if (!longitude || !latitude) {
 		throw new Error("Please provide a longitude and latitude in the JSON body");
@@ -165,9 +198,9 @@ export const SearchBusStop = async (term: string) => {
  * x-auth-token header (read from secure storage per request),
  * so the argument is not sent manually here.
  */
-export const GetSettings = async (token?: string | null) => {
+export const GetSettings = async (token?: string | null, signal?: AbortSignal) => {
 	void token;
-	const response = await instance.get(`/settings`);
+	const response = await instance.get(`/settings`, { signal });
 	return response.data;
 };
 
@@ -188,6 +221,21 @@ export const RemoveCodeFromSettings = async (token: string | null, code: string,
 export const SignIn = async () => {
 	const fblogin = await WebBrowser.openBrowserAsync(`${api}/auth/facebook`);
 	return fblogin;
+};
+
+/**
+ * Exchange a one-time sign-in code (from the FB deep link) for a
+ * token. Works logged-out: no token is stored yet, so the request
+ * interceptor sends no x-auth-token header. Rejects on 401/network
+ * error; the axios error config contains the code — never log it.
+ */
+export const ExchangeAuthCode = async (code: string) => {
+	const response = await instance.post(`/auth/exchange`, { code });
+	const token = response.data?.token;
+	if (!token) {
+		throw new Error("Invalid or expired code");
+	}
+	return token;
 };
 
 export const TrackBusAtBusStop = async (direction: Direction | string, code: string, serviceNo: string) => {
@@ -245,6 +293,7 @@ export default {
 	AddCodeToSettings,
 	RemoveCodeFromSettings,
 	SignIn,
+	ExchangeAuthCode,
 	TrackBusAtBusStop,
 	UntrackBusAtBusStop,
 	LogOut,

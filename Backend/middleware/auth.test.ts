@@ -1,77 +1,122 @@
-import { MongoMemoryServer } from "mongodb-memory-server";
-import authRouter from "../routes/api/auth";
-import userRouter from "../routes/api/users";
+// Auth middleware tests (Prisma era).
+//
+// The previous version of this suite mocked the dead commented-out Mongoose
+// `models/User` and referenced an undefined `User` global, so it never
+// compiled. It now exercises the real middleware with `classes/PrismaSingleton`
+// mocked: the middleware SHA-256-hashes the presented token and looks it up
+// in AuthToken (G14 opaque model), checking expiresAt.
+
+jest.mock("../classes/PrismaSingleton", () => {
+	const makeModel = () => ({
+		findMany: jest.fn(),
+		findFirst: jest.fn(),
+		findUnique: jest.fn(),
+		findUniqueOrThrow: jest.fn(),
+		findFirstOrThrow: jest.fn(),
+		create: jest.fn(),
+		update: jest.fn(),
+		delete: jest.fn(),
+		deleteMany: jest.fn(),
+		count: jest.fn(),
+		upsert: jest.fn(),
+	});
+
+	const mockPrisma: any = {
+		user: makeModel(),
+		authToken: makeModel(),
+		busStop: makeModel(),
+		busService: makeModel(),
+		busRoute: makeModel(),
+		setting: makeModel(),
+		settingSchema: makeModel(),
+		busStopSetting: makeModel(),
+		busStopService: makeModel(),
+		$disconnect: jest.fn(async () => {}),
+	};
+
+	return {
+		__esModule: true,
+		default: mockPrisma,
+		prisma: mockPrisma,
+		disconnectPrisma: jest.fn(async () => {}),
+	};
+});
+
+import express from "express";
 import request from "supertest";
-import { createTestAppWithRoutes, RouteConfig, setupMongoTestDB, teardownMongoTestDB } from "../util/TestUtility";
+import prisma from "../classes/PrismaSingleton";
+import Auth from "./auth";
 
-const routers: RouteConfig[] = [{ path: "/api/auth", router: authRouter }, { path: "/api/user", router: userRouter }];
+import { createHash } from "crypto";
+const hashToken = (t: string) => createHash("sha256").update(t).digest("hex");
 
-let app;
-let mongoMemoryServer: MongoMemoryServer;
+const mockPrisma = prisma as any;
 
-jest.mock('../models/User');
+const validUser = {
+	id: "user-1",
+	email: "user@example.com",
+	token: "valid-token",
+	tokenExpiryDate: new Date(Date.now() + 3600000),
+};
 
-beforeAll(async () => {
-    app = createTestAppWithRoutes(routers);
-    mongoMemoryServer = await setupMongoTestDB();
-})
+const expiredUser = {
+	...validUser,
+	id: "user-2",
+	email: "expired@example.com",
+	token: "expired-token",
+	tokenExpiryDate: new Date(Date.now() - 3600000),
+};
 
-afterAll(async () => {
-    await teardownMongoTestDB(mongoMemoryServer);
-})
+const validTokenRow = { id: "tok-1", tokenHash: hashToken(validUser.token), expiresAt: validUser.tokenExpiryDate, lastUsedAt: new Date(0), user: validUser };
+const expiredTokenRow = { id: "tok-2", tokenHash: hashToken(expiredUser.token), expiresAt: expiredUser.tokenExpiryDate, lastUsedAt: new Date(0), user: expiredUser };
+
+const app = express();
+app.use(express.json());
+app.get("/probe", Auth, (req: any, res) => {
+	res.status(200).json({ userId: req.user.id });
+});
+
+beforeEach(() => {
+	jest.clearAllMocks();
+	mockPrisma.authToken.findUnique.mockImplementation(async (args: any) => {
+		const tokenHash = args?.where?.tokenHash;
+		if (tokenHash === validTokenRow.tokenHash) return validTokenRow;
+		if (tokenHash === expiredTokenRow.tokenHash) return expiredTokenRow;
+		return null;
+	});
+	mockPrisma.authToken.update.mockResolvedValue({});
+});
 
 describe("Auth Middleware", () => {
-    it("should return 401 when no token is provided", async () => {
-        var response = await request(app)
-            .get("/api/user/test");
+	it("should return 401 when no token is provided", async () => {
+		const response = await request(app).get("/probe");
 
-        expect(response.status).toBe(401);
-    })
+		expect(response.status).toBe(401);
+	});
 
-    it("should return 401 expired when token has expired", async () => {
-        // Mock User.findOne to return a user object
-        User.findOne.mockImplementation((query) => {
-            return {
-                select: jest.fn().mockReturnValue({
-                    _id: '123',
-                    Token: 'valid-token',
-                    TokenExpiryDate: Date.now() - 3600000,  // Token expiry in the past
-                }),
-            };
-        });
+	it("should return 401 when the token does not match any user", async () => {
+		const response = await request(app)
+			.get("/probe")
+			.set("x-auth-token", "unknown-token");
 
-        const response = await request(app)
-            .get('/api/user')
-            .set('x-auth-token', 'valid-token');  // Set the token in the header
+		expect(response.status).toBe(401);
+	});
 
-        expect(response.status).toBe(401);
-        expect(response.body.msg).not.toBeNull();
-    })
+	it("should return 401 when the token has expired", async () => {
+		const response = await request(app)
+			.get("/probe")
+			.set("x-auth-token", "expired-token");
 
-    it('should return 200 when a valid token is provided', async () => {
-        // Mock User.findOne to return a user object
-        User.findOne.mockImplementation((query) => {
-            console.log('Mocked User.findOne called with query:', query);
-            return {
-                select: jest.fn().mockReturnValue({
-                    _id: '123',
-                    Token: 'valid-token',
-                    TokenExpiryDate: Date.now() + 3600000,  // Token expiry in the future
-                }),
-            };
-        });
-        User.find.mockImplementation((query) => {
-            console.log('Mocked User.find called with query:', query);
-            return {
-                select: jest.fn().mockReturnValue([new User(), new User()]),
-            };
-        });
+		expect(response.status).toBe(401);
+		expect(response.body.msg).not.toBeNull();
+	});
 
-        const response = await request(app)
-            .get('/api/user')
-            .set('x-auth-token', 'valid-token');   // Set the token in the header
+	it("should return 200 and set req.user when a valid token is provided", async () => {
+		const response = await request(app)
+			.get("/probe")
+			.set("x-auth-token", "valid-token");
 
-        expect(response.status).toBe(200);
-        expect(response.body.msg).not.toBeNull();
-    });
-})
+		expect(response.status).toBe(200);
+		expect(response.body.userId).toBe("user-1");
+	});
+});

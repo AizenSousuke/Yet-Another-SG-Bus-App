@@ -1,15 +1,19 @@
 // The express server
 import express from "express";
+import crypto from "crypto";
 const app = express();
-const PORT = process.env.PORT || 8080;
 import { connectDB } from "./db";
 import cors from "cors";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
-import config from "config";
 import session from "express-session";
 import cookieParser from "cookie-parser";
 import prisma, { disconnectPrisma } from "./classes/PrismaSingleton";
+import { env } from "./util/env";
+import logger from "./util/logger";
+import { sendError } from "./util/envelope";
+
+const PORT = env.PORT;
 
 // Add self signed key for https
 // const https = require("https");
@@ -29,23 +33,23 @@ const FacebookStrategy = require("passport-facebook").Strategy;
 (async () => {
 	await connectDB();
 
-	if (process.env.NODE_ENV !== "test") {
+	if (env.NODE_ENV !== "test") {
 		// To get HTTPS
 		// var server = https.createServer(options, app);
 		// server.listen(PORT, (error, result) => {
-		// 	console.log(`HTTPS Server started on port ${PORT}`);
+		// 	logger.info({ port: PORT }, "HTTPS server started");
 		// });
 
 		// Normal way to get http
 		const server = app.listen(PORT, () => {
-			console.log("Listening on port %s", PORT);
+			logger.info({ port: PORT }, "Listening on port %s", PORT);
 		});
 
 		let shuttingDown = false;
 		const shutdown = (signal: string) => {
 			if (shuttingDown) return;
 			shuttingDown = true;
-			console.log(`Received ${signal}, shutting down...`);
+			logger.info({ signal }, `Received ${signal}, shutting down...`);
 			const forceExit = setTimeout(() => process.exit(1), 10000);
 			forceExit.unref();
 			server.close(async () => {
@@ -66,18 +70,96 @@ app.use(helmet());
 // Adds middlewares
 // Add body-parser middleware
 app.use(express.json({ limit: "100kb" }));
+
+// Request id: generated per request, exposed on the response header and in
+// res.locals so the 404/error envelopes below can correlate responses.
+app.use((req, res, next) => {
+	const requestId = crypto.randomUUID();
+	(req as any).id = requestId;
+	res.locals.requestId = requestId;
+	res.setHeader("X-Request-Id", requestId);
+	const requestLog = logger.child({ requestId });
+	(req as any).log = requestLog;
+	const startedAt = Date.now();
+	res.on("finish", () => {
+		requestLog.info(
+			{
+				method: req.method,
+				path: req.path,
+				statusCode: res.statusCode,
+				durationMs: Date.now() - startedAt,
+			},
+			"Request completed"
+		);
+	});
+	next();
+});
+
+// Session store: the default express-session MemoryStore is single-instance
+// dev/test only (sessions are lost on restart and not shared across
+// instances). Production/multi-instance deployments must set
+// SESSION_STORE=mongo (with DATABASE_URL) to use connect-mongo instead.
+// The mongo store is required lazily so boot never breaks when the mongo
+// session env is absent; any failure falls back to MemoryStore.
+function createSessionStore() {
+	if (env.SESSION_STORE !== "mongo") {
+		return undefined;
+	}
+	if (!env.DATABASE_URL) {
+		logger.warn(
+			"SESSION_STORE=mongo but DATABASE_URL is not set; falling back to the in-memory session store (single-instance dev only)."
+		);
+		return undefined;
+	}
+	try {
+		const connectMongo = require("connect-mongo");
+		const MongoStore = connectMongo.default ?? connectMongo;
+		const store = MongoStore.create({
+			mongoUrl: env.DATABASE_URL,
+			collectionName: "sessions",
+			ttl: 24 * 60 * 60,
+		});
+		// connect-mongo keeps its connection promise on `collectionP`; if
+		// Mongo is unreachable and no session is ever touched, that rejection
+		// would otherwise be unhandled and kill the process after boot.
+		// Swallow it here (message only, no connection details): session
+		// operations will surface their own errors to express-session.
+		const collectionP = (store as any)?.collectionP;
+		if (collectionP && typeof collectionP.catch === "function") {
+			collectionP.catch((error: any) => {
+				logger.error(
+					{ errMessage: error?.message ?? "unknown error" },
+					"Session store error"
+				);
+			});
+		}
+		if (store && typeof store.on === "function") {
+			store.on("error", (error: any) => {
+				logger.error(
+					{ errMessage: error?.message ?? "unknown error" },
+					"Session store error"
+				);
+			});
+		}
+		return store;
+	} catch (error) {
+		logger.warn(
+			"SESSION_STORE=mongo could not be initialised; falling back to the in-memory session store (single-instance dev only)."
+		);
+		return undefined;
+	}
+}
+
 app.use(
 	session({
-		secret:
-			process.env.SESSION_SECRET ??
-			process.env.jwtSecret ??
-			config.get("jwtSecret"),
+		secret: env.SESSION_SECRET,
+		store: createSessionStore(),
 		name: "yasgba.sid",
 		saveUninitialized: false,
 		resave: false,
 		cookie: {
 			httpOnly: true,
-			secure: process.env.NODE_ENV === "production",
+			secure: env.NODE_ENV === "production",
 			sameSite: "lax",
 			maxAge: 24 * 60 * 60 * 1000,
 		},
@@ -86,10 +168,7 @@ app.use(
 app.use(cookieParser());
 
 // Add CORS
-const corsOrigins = (process.env.CORS_ORIGINS ?? "")
-	.split(",")
-	.map((origin) => origin.trim())
-	.filter((origin) => origin.length > 0);
+const corsOrigins = env.corsOrigins;
 app.use(
 	cors(
 		corsOrigins.length > 0
@@ -128,16 +207,15 @@ app.use(passport.session());
 passport.use(
 	new FacebookStrategy(
 		{
-			clientID: process.env.FACEBOOK_APP_ID ?? config.FACEBOOK_APP_ID,
-			clientSecret:
-				process.env.FACEBOOK_APP_SECRET ?? config.FACEBOOK_APP_SECRET,
-			callbackURL:
-				process.env.FACEBOOK_CALLBACK_URL ??
-				config.FACEBOOK_CALLBACK_URL,
+			clientID: env.FACEBOOK_APP_ID,
+			clientSecret: env.FACEBOOK_APP_SECRET,
+			callbackURL: env.FACEBOOK_CALLBACK_URL,
 			profileFields: ["id", "emails", "name"],
 		},
-		async (accessToken, refreshToken, profile, cb) => {
-			// FB does not provide refresh token. So it should be undefined.
+		async (_accessToken, _refreshToken, profile, cb) => {
+			// The Facebook access/refresh tokens are deliberately NOT
+			// persisted as credentials (opaque AuthToken model, G14);
+			// the FB callback issues a fresh opaque token instead.
 			const user = await prisma.user.findFirst({
 				where: {
 					email: profile.emails[0].value,
@@ -146,22 +224,12 @@ passport.use(
 			});
 
 			if (!user) {
-				var date = new Date(Date.now());
-				var expiryDate = new Date(date.setDate(
-					date.getDate() +
-					(process.env.TOKEN_EXPIRY_DAYS ??
-						config.get("TOKEN_EXPIRY_DAYS"))
-				));
-
 				await prisma.user.create({
 					data: {
 						// Add social id
 						socialId: profile.id,
 						name: profile.name.givenName,
 						email: profile.emails[0].value,
-						token: accessToken,
-						refreshToken: refreshToken,
-						tokenExpiryDate: expiryDate,
 						password: ""
 					}
 				});
@@ -174,26 +242,7 @@ passport.use(
 
 				return cb(null, user);
 			} else {
-				// Save new accessToken
-				var date = new Date(Date.now());
-				var expiryDate = new Date(date.setDate(
-					date.getDate() +
-					(process.env.TOKEN_EXPIRY_DAYS ??
-						config.get("TOKEN_EXPIRY_DAYS"))
-				));
-
-				const updatedUser = await prisma.user.update({
-					where: {
-						id: user.id
-					},
-					data: {
-						token: accessToken,
-						refreshToken: refreshToken,
-						tokenExpiryDate: expiryDate
-					}
-				});
-
-				return cb(null, updatedUser);
+				return cb(null, user);
 			}
 		}
 	)
@@ -248,13 +297,24 @@ app.get("/", (req, res) => {
 });
 
 // 404 + generic error handler (must stay after all route mounts)
+// Additive envelope: `msg` is kept byte-identical for FE backward-compat,
+// `error`/`requestId` are added. Stacks and Prisma/driver internals are
+// never sent to clients.
 app.use((req, res) => {
-	res.status(404).json({ msg: "Not found" });
+	sendError(res, 404, "not_found", "Not found");
 });
 
 app.use((err, req, res, next) => {
-	console.error(err);
-	return res.status(500).json({ msg: "Server error" });
+	const requestId = (res.locals.requestId as string | undefined) ??
+		((req as any).id as string | undefined);
+	const requestLog = (req as any).log ?? logger.child({ requestId });
+	requestLog.error(
+		{
+			errMessage: err instanceof Error ? err.message : "non-Error thrown",
+		},
+		"Request failed"
+	);
+	return sendError(res, 500, "internal_error", "Server error");
 });
 
 module.exports = app;

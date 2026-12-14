@@ -1,10 +1,44 @@
 import express from "express";
+import { createHash } from "crypto";
 const router = express.Router();
 import { check, validationResult } from "express-validator";
 import config from "config";
 import prisma from "../../classes/PrismaSingleton";
 import authMiddleware from "../../middleware/auth";
-import { getBusArrivals } from "../../util/ltaClient";
+import {
+	getBusArrivals,
+	isLtaMisconfiguredError,
+} from "../../util/ltaClient";
+import { getRequestLogger } from "../../util/logger";
+import { sendError, sendList } from "../../util/envelope";
+import { parsePagination } from "../../util/pagination";
+
+const BUS_STOP_SEARCH_SORT_FIELDS = [
+	"busStopCode",
+	"roadName",
+	"description",
+	"createdAt",
+	"updatedAt",
+] as const;
+
+function arrivalETag(body: unknown): string {
+	return `"${createHash("sha256").update(JSON.stringify(body)).digest("hex")}"`;
+}
+
+function ifNoneMatchMatches(
+	header: string | string[] | undefined,
+	etag: string
+): boolean {
+	if (!header) {
+		return false;
+	}
+	const values = (Array.isArray(header) ? header.join(",") : header)
+		.split(",")
+		.map((value) => value.trim());
+	return values.some(
+		(value) => value === "*" || value === etag || value === `W/${etag}`
+	);
+}
 
 router.get("/", async (req, res) => {
 	try {
@@ -43,22 +77,55 @@ router.get("/search", async (req, res) => {
 
 		const escapedTerm = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-		const busStops = await prisma.busStop.findRaw({
-			filter: {
-				$or: [
-					{ description: { $regex: escapedTerm, $options: "i" } },
-					{ roadName: { $regex: escapedTerm, $options: "i" } },
-					{ busStopCode: { $regex: escapedTerm, $options: "i" } }
-				]
-			}
-		});
+		const parsed = parsePagination(
+			req.query,
+			BUS_STOP_SEARCH_SORT_FIELDS,
+			"busStopCode"
+		);
+		if (parsed.error || !parsed.pagination) {
+			return sendError(res, 400, "invalid_pagination", parsed.error ?? "Invalid pagination");
+		}
+		const pagination = parsed.pagination;
+		// Whitelist-validated above; never interpolate raw user input here.
+		const sortField = pagination.sort ?? "busStopCode";
 
-		return res.status(200).json({
-			msg: `Successfully searched and found ${busStops.length} bus stops`,
-			details: busStops,
+		const result: any[] = (await prisma.busStop.aggregateRaw({
+			pipeline: [
+				{
+					$match: {
+						$or: [
+							{ description: { $regex: escapedTerm, $options: "i" } },
+							{ roadName: { $regex: escapedTerm, $options: "i" } },
+							{ busStopCode: { $regex: escapedTerm, $options: "i" } }
+						]
+					},
+				},
+				{ $sort: { [sortField]: pagination.order === "asc" ? 1 : -1 } },
+				{
+					$facet: {
+						data: [
+							{ $skip: pagination.offset },
+							{ $limit: pagination.limit },
+						],
+						totalCount: [{ $count: "count" }],
+					},
+				},
+			],
+		} as any)) as unknown as any[];
+
+		const page = result?.[0] ?? {};
+		const busStops: unknown[] = Array.isArray(page.data) ? page.data : [];
+		const total: number = page.totalCount?.[0]?.count ?? 0;
+
+		return sendList(res, "details", busStops, total, pagination, {
+			msg: `Successfully searched and found ${total} bus stops`,
 		});
 	} catch (error) {
-		return res.status(500).json({ msg: "Server Error" });
+		getRequestLogger(req).error(
+			{ errMessage: error instanceof Error ? error.message : "unknown error" },
+			"Failed to search bus stops"
+		);
+		return sendError(res, 500, "internal_error", "Server Error");
 	}
 });
 
@@ -149,10 +216,24 @@ router.get("/:code", async (req, res) => {
 		try {
 			details = await getBusArrivals(code);
 		} catch (error) {
+			if (isLtaMisconfiguredError(error)) {
+				return res.status(500).json({
+					msg: "LTA API key is not configured (set LTA_API_KEY or LTADataMallAPI)",
+					code: "server_misconfigured",
+				});
+			}
 			return res.status(502).json({ msg: "Upstream unavailable", code: "upstream_unavailable" });
 		}
 
-		return res.status(200).json({ data: details });
+		const body = { data: details };
+		const etag = arrivalETag(body);
+		res.set("Cache-Control", "private, max-age=15");
+		res.set("ETag", etag);
+		if (ifNoneMatchMatches(req.headers["if-none-match"], etag)) {
+			return res.status(304).end();
+		}
+
+		return res.status(200).json(body);
 	} catch (error) {
 		return res.status(500).json({ msg: "Server Error" });
 	}

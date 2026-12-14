@@ -2,41 +2,58 @@ import express from "express";
 const router = express.Router();
 import { check, validationResult } from "express-validator";
 import gravatar from "gravatar";
-import bcrypt from "bcryptjs";
-import config from "config";
-import jwt from "jsonwebtoken";
 import authMiddleware from "../../middleware/auth";
 import prisma from "../../classes/PrismaSingleton";
+import { hashPassword, issueToken } from "../../util/tokens";
+import { getRequestLogger } from "../../util/logger";
+import { sendError, sendList } from "../../util/envelope";
+import { parsePagination, prismaPagination } from "../../util/pagination";
+
+const USER_SORT_FIELDS = [
+	"id",
+	"name",
+	"email",
+	"createdAt",
+	"updatedAt",
+] as const;
 
 router.get("/", authMiddleware, async (req: any, res) => {
 	try {
 		if (!req.user.isAdmin) {
-			return res
-				.status(403)
-				.json({ msg: "You must be an admin to do this" });
+			return sendError(res, 403, "forbidden", "You must be an admin to do this");
 		}
 
-		const users = await prisma.user.findMany({
-			select: {
-				id: true,
-				name: true,
-				email: true,
-				avatar: true,
-				isAdmin: true,
-				createdAt: true,
-				updatedAt: true,
-			},
+		const parsed = parsePagination(req.query, USER_SORT_FIELDS, "createdAt");
+		if (parsed.error || !parsed.pagination) {
+			return sendError(res, 400, "invalid_pagination", parsed.error ?? "Invalid pagination");
+		}
+		const pagination = parsed.pagination;
+
+		const [users, total] = await Promise.all([
+			prisma.user.findMany({
+				select: {
+					id: true,
+					name: true,
+					email: true,
+					avatar: true,
+					isAdmin: true,
+					createdAt: true,
+					updatedAt: true,
+				},
+				...prismaPagination(pagination),
+			}),
+			prisma.user.count(),
+		]);
+
+		return sendList(res, "users", users, total, pagination, {
+			msg: "Successfully got the user",
 		});
-
-		if (!users || users.length === 0) {
-			return res.status(404).json({ msg: "No user(s) found" });
-		}
-
-		return res
-			.status(200)
-			.json({ msg: "Successfully got the user", users: users });
 	} catch (error) {
-		return res.status(500).json({ msg: "Server error" });
+		getRequestLogger(req).error(
+			{ errMessage: error instanceof Error ? error.message : "unknown error" },
+			"Failed to list users"
+		);
+		return sendError(res, 500, "internal_error", "Server error");
 	}
 });
 
@@ -74,74 +91,19 @@ router.post(
 				d: "mm",
 			});
 
-			// Encrypt password
-			const salt = await bcrypt.genSalt(10);
-
-			if (!user) {
-				user = await prisma.user.create({
-					data: {
-						name: Name,
-						email: Email,
-						avatar: Avatar,
-						password: await bcrypt.hash(Password, salt)
-					}
-				});
-			} else {
-				user = await prisma.user.update({
-					where: {
-						id: user.id
-					},
-					data: {
-						name: Name,
-						email: Email,
-						avatar: Avatar,
-						password: await bcrypt.hash(Password, salt)
-					}
-				});
-			}
-
-			// Return jsonwebtoken (so user can log in straightaway)
-			const payload = {
-				user: {
-					id: user.id,
-				},
-			};
-
-			const tokenExpiresIn = 86400;
-
-			jwt.sign(
-				payload,
-				process.env.jwtSecret ?? config.get("jwtSecret"),
-				{ expiresIn: tokenExpiresIn },
-				async (error, token) => {
-					if (error) {
-						return res.status(500).json({ msg: "Server error" });
-					}
-
-					// Calculate the token expiration date
-					const expirationDate = new Date();
-					expirationDate.setSeconds(
-						expirationDate.getSeconds() + tokenExpiresIn
-					);
-
-					try {
-						// Save token to user entity in db
-						await prisma.user.update({
-							where: {
-								id: user.id,
-							},
-							data: {
-								token: token,
-								tokenExpiryDate: expirationDate,
-							},
-						});
-					} catch (updateError) {
-						return res.status(500).json({ msg: "Server error" });
-					}
-
-					return res.json({ token });
+			user = await prisma.user.create({
+				data: {
+					name: Name,
+					email: Email,
+					avatar: Avatar,
+					password: await hashPassword(Password)
 				}
-			);
+			});
+
+			// Issue an opaque token (hash stored in AuthToken) so the
+			// user can log in straightaway; response shape unchanged.
+			const token = await issueToken(user.id);
+			return res.json({ token });
 		} catch (error) {
 			return res.status(500).json({ msg: "Server error" });
 		}

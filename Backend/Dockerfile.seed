@@ -1,0 +1,26 @@
+# One-off image for the `mongo-seed` compose service: runs prisma/seed.ts
+# (fetch LTA static data -> sanity gate -> chunked reload) against the
+# compose-network MongoDB. Secrets/config are never baked in (.dockerignore
+# excludes node_modules/, config/, .env); the LTA key arrives via compose
+# environment interpolation at run time.
+FROM node:22-bookworm-slim
+
+WORKDIR /app
+
+RUN corepack enable
+
+# Install deps first (layer cache). devDependencies included: seed runs via
+# ts-node. Prisma engines for Linux are fetched here (generate below).
+COPY package.json yarn.lock ./
+RUN yarn install --frozen-lockfile
+
+# Only what seed.ts transitively imports: prisma schema+seed, the Prisma
+# singleton, the LTA client, and tsconfig for ts-node.
+COPY tsconfig.json ./
+COPY prisma ./prisma
+COPY classes ./classes
+COPY util ./util
+
+RUN npx prisma generate
+
+CMD ["yarn", "seed"]
