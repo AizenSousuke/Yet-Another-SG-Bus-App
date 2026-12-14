@@ -51,11 +51,11 @@ backend and frontend suites are green (see STRUCTURE.md §17).
    services; a service arriving via LTA but missing from seeded routes would
    be hidden there (it still shows when nothing is explicitly tracked).
    Re-seeding on route changes mitigates.
-5. **Concurrent toggles of different buses at the same stop** are a
-   read-modify-write sync (transaction wraps the writes, not the read). The FE
-   disables the tapped row while saving, so the race needs two rapid toggles
-   on different rows; last writer can win. Revisit with a transaction/lock if
-   it ever surfaces.
+5. **Concurrent saves for the same stop** are a read-modify-write sync
+   (transaction wraps the writes, not the read). The FE now saves sequentially
+   on modal close with all switches disabled, so the remaining race is two
+   devices/sessions toggling the same stop at once; last writer can win.
+   Revisit with a transaction/lock if it ever surfaces.
 6. **Untrack is now idempotent (200)** where it previously 404'd with
    "might already have been untracked" — deliberate for toggle semantics.
    404 remains for missing settings/stop/route/service and wrong-direction

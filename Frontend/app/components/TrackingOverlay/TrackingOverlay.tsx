@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Pressable, View, Text, SafeAreaView, ToastAndroid } from "react-native";
 import { Card, Header, Overlay } from "react-native-elements";
 import AppStyles from "../../../assets/css/AppStyles";
@@ -43,27 +43,24 @@ const TrackingOverlay = ({
 	code,
 	onTrackingChanged,
 }: ITrackingOverlay) => {
-	// Local optimistic copy so a toggle flips instantly; re-synced whenever
-	// the parent refetches the tracked flags after a successful save.
+	const trackedOf = (d: ITrackingBusDetailsData) =>
+		d.tracked ?? d.isTracked ?? true;
+
+	// Snapshot at mount (the parent only mounts this while open): the
+	// baseline for the save-on-close diff. Later prop updates (the parent
+	// refetches on an interval) must not clobber edits made in the modal.
+	const [initialData] = useState(busDetailsData);
 	const [localData, setLocalData] =
 		useState<ITrackingBusDetailsData[]>(busDetailsData);
-	const [pendingKeys, setPendingKeys] = useState<Record<string, boolean>>({});
+	const [isSaving, setIsSaving] = useState(false);
 
-	useEffect(() => {
-		setLocalData(busDetailsData);
-	}, [busDetailsData]);
-
+	// Local-only flip: nothing is saved until the modal closes.
 	// Thread the per-item bus stop (and its service) through the
 	// callback so the correct stop is tracked/untracked per row.
-	const setTrackingForBus = async (
+	const setTrackingForBus = (
 		item: ITrackingBusDetailsData,
 		tracked: boolean
 	) => {
-		const payloadDirection = direction ?? "goingOut";
-		const payloadCode = code ?? item.busStopCode;
-		const pendingKey = `${payloadCode}:${item.busService}`;
-		const previousData = localData;
-		// Optimistic flip; the row is disabled until the save settles.
 		setLocalData((prev) =>
 			prev.map((d) =>
 				d.busStopCode === item.busStopCode &&
@@ -72,40 +69,64 @@ const TrackingOverlay = ({
 					: d
 			)
 		);
-		setPendingKeys((prev) => ({ ...prev, [pendingKey]: true }));
+	};
+
+	// Save-on-close: persist only the rows whose toggle changed since
+	// the modal opened. On failure the modal stays open with the edits
+	// intact so the user can retry; on success the parent refetches.
+	const handleClose = async () => {
+		if (isSaving) {
+			return;
+		}
+		const payloadDirection = direction ?? "goingOut";
+		const changed = localData.filter((d) => {
+			const original = initialData.find(
+				(o) =>
+					o.busStopCode === d.busStopCode &&
+					o.busService === d.busService
+			);
+			return !!original && trackedOf(original) !== trackedOf(d);
+		});
+		if (changed.length === 0) {
+			setTrackingVisible(false);
+			return;
+		}
+		setIsSaving(true);
 		try {
-			// Instant save to the database on toggle.
-			if (tracked) {
-				await TrackBusAtBusStop(
-					payloadDirection,
-					payloadCode,
-					item.busService
-				);
-			} else {
-				await UntrackBusAtBusStop(
-					payloadDirection,
-					payloadCode,
-					item.busService
-				);
+			for (const d of changed) {
+				const payloadCode = code ?? d.busStopCode;
+				if (trackedOf(d)) {
+					await TrackBusAtBusStop(
+						payloadDirection,
+						payloadCode,
+						d.busService
+					);
+				} else {
+					await UntrackBusAtBusStop(
+						payloadDirection,
+						payloadCode,
+						d.busService
+					);
+				}
 			}
-			onTrackingChanged?.();
 		} catch (error) {
-			// Roll the switch back; the stored state did not change.
-			setLocalData(previousData);
 			ToastAndroid.show(
-				"Failed to update tracked bus",
+				"Failed to save tracked buses",
 				ToastAndroid.SHORT
 			);
-		} finally {
-			setPendingKeys((prev) => ({ ...prev, [pendingKey]: false }));
+			setIsSaving(false);
+			return;
 		}
+		setIsSaving(false);
+		onTrackingChanged?.();
+		setTrackingVisible(false);
 	};
 
 	return (
 		<Pressable android_ripple={{ borderless: true }}>
 			<Overlay
 				isVisible={trackingVisible}
-				onBackdropPress={() => setTrackingVisible(false)}
+				onBackdropPress={() => handleClose()}
 				animationType="fade"
 				overlayStyle={{ width: "80%", height: "80%", padding: 0 }}
 			>
@@ -133,9 +154,6 @@ const TrackingOverlay = ({
 												data.tracked ??
 												data.isTracked ??
 												true;
-											const pendingKey = `${
-												code ?? data.busStopCode
-											}:${data.busService}`;
 											return (
 												<TrackingBusDetails
 													key={`${data.busStopCode}-${data.busService}`}
@@ -144,11 +162,7 @@ const TrackingOverlay = ({
 													}
 													busService={data.busService}
 													isTracked={isTracked}
-													disabled={
-														!!pendingKeys[
-															pendingKey
-														]
-													}
+													disabled={isSaving}
 													setTrackingForBus={(
 														busStopCode: string,
 														busService: string,

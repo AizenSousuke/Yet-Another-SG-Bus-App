@@ -1,6 +1,7 @@
 import React from "react";
 import { ToastAndroid } from "react-native";
 import { act, fireEvent, render } from "@testing-library/react-native";
+import { Overlay } from "react-native-elements";
 import TrackingOverlay from "../../components/TrackingOverlay/TrackingOverlay";
 import {
 	TrackBusAtBusStop,
@@ -14,19 +15,27 @@ const busDetailsData = [
 	{ busStopCode: "88888", busService: "999", tracked: false },
 ];
 
-const renderOverlay = (onTrackingChanged = jest.fn()) =>
-	render(
+const renderOverlay = (onTrackingChanged = jest.fn()) => {
+	const setTrackingVisible = jest.fn();
+	const utils = render(
 		<TrackingOverlay
 			trackingVisible={true}
-			setTrackingVisible={jest.fn()}
+			setTrackingVisible={setTrackingVisible}
 			busDetailsData={busDetailsData}
 			direction="goingOut"
 			code="88888"
 			onTrackingChanged={onTrackingChanged}
 		/>
 	);
+	// The modal's only close path is the backdrop press.
+	const closeModal = () =>
+		act(async () => {
+			await utils.UNSAFE_getByType(Overlay).props.onBackdropPress();
+		});
+	return { ...utils, setTrackingVisible, closeModal };
+};
 
-describe("TrackingOverlay toggles", () => {
+describe("TrackingOverlay toggles (save on close)", () => {
 	beforeEach(() => {
 		jest.clearAllMocks();
 		jest.spyOn(console, "error").mockImplementation(() => {});
@@ -38,13 +47,14 @@ describe("TrackingOverlay toggles", () => {
 		jest.restoreAllMocks();
 	});
 
-	it("untracking flips the switch immediately, saves instantly, then refreshes", async () => {
+	it("flips locally without saving, then saves on close and refreshes", async () => {
 		let resolveUntrack;
 		UntrackBusAtBusStop.mockImplementationOnce(
 			() => new Promise((resolve) => (resolveUntrack = resolve))
 		);
 		const onTrackingChanged = jest.fn();
-		const { getByTestId } = renderOverlay(onTrackingChanged);
+		const { getByTestId, setTrackingVisible, closeModal } =
+			renderOverlay(onTrackingChanged);
 
 		const toggle = getByTestId("tracking-switch-888");
 		expect(toggle.props.value).toBe(true);
@@ -53,51 +63,84 @@ describe("TrackingOverlay toggles", () => {
 			fireEvent(toggle, "onValueChange", false);
 		});
 
-		// Instant save was fired with this stop/direction/service...
+		// Local flip only: nothing saved, modal still open.
+		expect(getByTestId("tracking-switch-888").props.value).toBe(false);
+		expect(UntrackBusAtBusStop).not.toHaveBeenCalled();
+		expect(TrackBusAtBusStop).not.toHaveBeenCalled();
+		expect(setTrackingVisible).not.toHaveBeenCalled();
+
+		// Close: save fires, switches disabled in flight, still open.
+		const closing = closeModal();
 		expect(UntrackBusAtBusStop).toHaveBeenCalledWith(
 			"goingOut",
 			"88888",
 			"888"
 		);
-		// ...the switch already shows the new state and is disabled in flight.
-		expect(getByTestId("tracking-switch-888").props.value).toBe(false);
+		await act(async () => {});
 		expect(getByTestId("tracking-switch-888").props.disabled).toBe(true);
+		expect(setTrackingVisible).not.toHaveBeenCalledWith(false);
 
 		await act(async () => {
 			resolveUntrack({ msg: "Successfully updated untracked buses at bus stop" });
+			await closing;
 		});
 		expect(onTrackingChanged).toHaveBeenCalledTimes(1);
-		expect(getByTestId("tracking-switch-888").props.disabled).toBe(false);
+		expect(setTrackingVisible).toHaveBeenCalledWith(false);
 	});
 
-	it("tracking a bus calls the track endpoint for that stop", async () => {
+	it("saves only the buses whose toggle changed", async () => {
 		TrackBusAtBusStop.mockImplementationOnce(() => Promise.resolve({ msg: "ok" }));
-		const { getByTestId } = renderOverlay();
-
-		const toggle = getByTestId("tracking-switch-999");
-		expect(toggle.props.value).toBe(false);
+		const { getByTestId, closeModal } = renderOverlay();
 
 		await act(async () => {
-			fireEvent(toggle, "onValueChange", true);
+			fireEvent(getByTestId("tracking-switch-999"), "onValueChange", true);
 		});
+		expect(TrackBusAtBusStop).not.toHaveBeenCalled();
 
+		await closeModal();
+
+		expect(TrackBusAtBusStop).toHaveBeenCalledTimes(1);
 		expect(TrackBusAtBusStop).toHaveBeenCalledWith("goingOut", "88888", "999");
-		expect(getByTestId("tracking-switch-999").props.value).toBe(true);
+		expect(UntrackBusAtBusStop).not.toHaveBeenCalled();
 	});
 
-	it("rolls the switch back and warns when the save fails", async () => {
+	it("closes without saving when nothing changed", async () => {
+		const onTrackingChanged = jest.fn();
+		const { setTrackingVisible, closeModal } = renderOverlay(onTrackingChanged);
+
+		await closeModal();
+
+		expect(TrackBusAtBusStop).not.toHaveBeenCalled();
+		expect(UntrackBusAtBusStop).not.toHaveBeenCalled();
+		expect(onTrackingChanged).not.toHaveBeenCalled();
+		expect(setTrackingVisible).toHaveBeenCalledWith(false);
+	});
+
+	it("keeps the modal open with edits intact when the save on close fails", async () => {
 		UntrackBusAtBusStop.mockImplementationOnce(() =>
 			Promise.reject(new Error("network down"))
 		);
 		const onTrackingChanged = jest.fn();
-		const { getByTestId } = renderOverlay(onTrackingChanged);
+		const { getByTestId, setTrackingVisible, closeModal } =
+			renderOverlay(onTrackingChanged);
 
 		await act(async () => {
 			fireEvent(getByTestId("tracking-switch-888"), "onValueChange", false);
 		});
+		await closeModal();
 
-		expect(getByTestId("tracking-switch-888").props.value).toBe(true);
-		expect(onTrackingChanged).not.toHaveBeenCalled();
+		// Failed save: warned, still open, edit retained for a retry.
 		expect(ToastAndroid.show).toHaveBeenCalled();
+		expect(setTrackingVisible).not.toHaveBeenCalledWith(false);
+		expect(onTrackingChanged).not.toHaveBeenCalled();
+		expect(getByTestId("tracking-switch-888").props.value).toBe(false);
+		expect(getByTestId("tracking-switch-888").props.disabled).toBe(false);
+
+		// Retry on the next close succeeds (mock now resolves by default)
+		// and the modal finally closes.
+		UntrackBusAtBusStop.mockImplementationOnce(() => Promise.resolve({ msg: "ok" }));
+		await closeModal();
+		expect(setTrackingVisible).toHaveBeenCalledWith(false);
+		expect(onTrackingChanged).toHaveBeenCalledTimes(1);
 	});
 });
