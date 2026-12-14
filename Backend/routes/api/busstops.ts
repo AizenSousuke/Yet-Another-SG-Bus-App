@@ -1,14 +1,9 @@
 import express from "express";
-import { createHash } from "crypto";
 const router = express.Router();
 import { check, validationResult } from "express-validator";
 import config from "config";
 import prisma from "../../classes/PrismaSingleton";
 import authMiddleware from "../../middleware/auth";
-import {
-	getBusArrivals,
-	isLtaMisconfiguredError,
-} from "../../util/ltaClient";
 import { getRequestLogger } from "../../util/logger";
 import { sendError, sendList } from "../../util/envelope";
 import { parsePagination } from "../../util/pagination";
@@ -21,24 +16,9 @@ const BUS_STOP_SEARCH_SORT_FIELDS = [
 	"updatedAt",
 ] as const;
 
-function arrivalETag(body: unknown): string {
-	return `"${createHash("sha256").update(JSON.stringify(body)).digest("hex")}"`;
-}
-
-function ifNoneMatchMatches(
-	header: string | string[] | undefined,
-	etag: string
-): boolean {
-	if (!header) {
-		return false;
-	}
-	const values = (Array.isArray(header) ? header.join(",") : header)
-		.split(",")
-		.map((value) => value.trim());
-	return values.some(
-		(value) => value === "*" || value === etag || value === `W/${etag}`
-	);
-}
+// G15: the former GET /:code LTA BusArrival proxy on this router was
+// removed; arrivals now live at GET /api/bus-stops/:code/arrivals
+// (routes/api/bus-stops.ts). The routes below are unchanged.
 
 router.get("/", async (req, res) => {
 	try {
@@ -200,40 +180,6 @@ router.get("/nearest", async (req, res) => {
 		});
 
 		return res.status(200).json({ busStopsNearby: busStopsNearby ?? [] });
-	} catch (error) {
-		return res.status(500).json({ msg: "Server Error" });
-	}
-});
-
-router.get("/:code", async (req, res) => {
-	try {
-		const code = req.params.code;
-		if (!code) {
-			return res.status(422).json({ msg: "No bus stop code provided" });
-		}
-
-		let details;
-		try {
-			details = await getBusArrivals(code);
-		} catch (error) {
-			if (isLtaMisconfiguredError(error)) {
-				return res.status(500).json({
-					msg: "LTA API key is not configured (set LTA_API_KEY or LTADataMallAPI)",
-					code: "server_misconfigured",
-				});
-			}
-			return res.status(502).json({ msg: "Upstream unavailable", code: "upstream_unavailable" });
-		}
-
-		const body = { data: details };
-		const etag = arrivalETag(body);
-		res.set("Cache-Control", "private, max-age=15");
-		res.set("ETag", etag);
-		if (ifNoneMatchMatches(req.headers["if-none-match"], etag)) {
-			return res.status(304).end();
-		}
-
-		return res.status(200).json(body);
 	} catch (error) {
 		return res.status(500).json({ msg: "Server Error" });
 	}

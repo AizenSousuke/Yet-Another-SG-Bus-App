@@ -8,7 +8,6 @@ import { SettingsSlice } from "../features/settings/settingsSlice";
 const appReducer = combineReducers({
     home: HomePageSlice.reducer,
     busStop: BusStopsSlice.reducer,
-    // user: userReducer,
     settings: SettingsSlice.reducer,
 });
 

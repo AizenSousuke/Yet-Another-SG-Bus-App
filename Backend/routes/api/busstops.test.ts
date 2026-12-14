@@ -1,12 +1,11 @@
 // Bus stops router tests (Prisma era).
 //
 // The previous version seeded rows through the commented-out Mongoose
-// `models/DataMall/BusStop` model over a real in-memory Mongoose connection,
-// and its `/:code` cases assumed a database read (the route now proxies the
-// LTA arrivals API). This suite mounts the real router with
-// `classes/PrismaSingleton` and `util/ltaClient` mocked; expectations that
-// changed with the Prisma routes (missing code is now 400, not 422) follow
-// the current handlers.
+// `models/DataMall/BusStop` model over a real in-memory Mongoose connection.
+// This suite mounts the real router with `classes/PrismaSingleton` mocked;
+// expectations follow the current handlers. The former `/:code` LTA arrivals
+// proxy tests were removed with the proxy itself (G15: arrivals now live at
+// GET /api/bus-stops/:code/arrivals in routes/api/bus-stops.ts).
 
 jest.mock("../../classes/PrismaSingleton", () => {
 	const makeModel = () => ({
@@ -46,19 +45,12 @@ jest.mock("../../classes/PrismaSingleton", () => {
 	};
 });
 
-jest.mock("../../util/ltaClient", () => ({
-	getBusArrivals: jest.fn(),
-	isLtaMisconfiguredError: jest.fn(() => false),
-}));
-
 import express from "express";
 import request from "supertest";
 import prisma from "../../classes/PrismaSingleton";
-import { getBusArrivals } from "../../util/ltaClient";
 import busStopRouter from "./busstops";
 
 const mockPrisma = prisma as any;
-const mockGetBusArrivals = getBusArrivals as jest.Mock;
 
 const app = express();
 app.use(express.json());
@@ -90,7 +82,6 @@ beforeEach(() => {
 	});
 	mockPrisma.busStop.findRaw.mockResolvedValue([stop44229, stop44230]);
 	mockPrisma.busStop.aggregateRaw.mockResolvedValue([{ data: [stop44229, stop44230], totalCount: [{ count: 2 }] }]);
-	mockGetBusArrivals.mockResolvedValue({ Services: [{ ServiceNo: "972" }] });
 });
 
 describe("/BusStops", () => {
@@ -141,21 +132,5 @@ describe("/BusStops", () => {
 		const res = await request(app).get("/api/busstops/search");
 
 		expect(res.status).toBe(422);
-	});
-
-	it("GET /:code should proxy LTA arrivals for the code", async () => {
-		const res = await request(app).get("/api/busstops/44229");
-
-		expect(res.status).toBe(200);
-		expect(res.body.data).toBeTruthy();
-		expect(mockGetBusArrivals).toHaveBeenCalledWith("44229");
-	});
-
-	it("GET /:code should return 502 when the upstream is unavailable", async () => {
-		mockGetBusArrivals.mockRejectedValueOnce(new Error("upstream down"));
-
-		const res = await request(app).get("/api/busstops/44229");
-
-		expect(res.status).toBe(502);
 	});
 });

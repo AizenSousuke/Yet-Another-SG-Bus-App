@@ -29,3 +29,6 @@ yarn-error.log*
 Frontend/app.config.js
 .history
 emulator.log
+
+# Downloaded LTA guide (1.6 MB binary; official copy at https://datamall.lta.gov.sg)
+LTA_DataMall_API_User_Guide.pdf

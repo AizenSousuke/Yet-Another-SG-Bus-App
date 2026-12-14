@@ -48,7 +48,7 @@ const TrackingOverlay = ({
 		tracked: boolean
 	) => {
 		try {
-			const payloadDirection = direction ?? "GoingOut";
+			const payloadDirection = direction ?? "goingOut";
 			const payloadCode = code ?? item.busStopCode;
 			if (tracked) {
 				await TrackBusAtBusStop(

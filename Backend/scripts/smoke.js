@@ -51,8 +51,8 @@ const checks = [
 	},
 	{
 		// No x-auth-token header: auth middleware replies 401 before any DB access.
-		name: "GET /api/settings without token responds 401",
-		run: () => get("/api/settings"),
+		name: "GET /api/me/settings without token responds 401",
+		run: () => get("/api/me/settings"),
 		expectStatus: [401],
 	},
 ];

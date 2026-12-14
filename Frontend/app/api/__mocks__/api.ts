@@ -398,4 +398,49 @@ export const GetBusStop = jest.fn().mockResolvedValue({
 });
 
 
+// G15: arrivals and tracked-services moved to /bus-stops/...; the
+// settings calls moved to /me/... (see ../api.ts). GetBusStopArrivals
+// reuses the GetBusStop fixture above; GetBusStopDetails kept as alias.
+export const GetBusStopArrivals = GetBusStop;
+export const GetTrackedServices = jest.fn().mockResolvedValue({
+    data: [
+        {
+            busStopCode: "44221",
+            busService: "171",
+            tracked: true
+        }
+    ]
+});
+export const GetBusStopDetails = jest.fn().mockImplementation(
+    async (direction: string, code: string) => GetTrackedServices(code, direction)
+);
+export const GetSettings = jest.fn().mockResolvedValue({
+    msg: "Successfully loaded settings",
+    settings: null
+});
+export const UpdateSettings = jest.fn().mockResolvedValue({
+    msg: "Successfully updated settings."
+});
+export const AddCodeToSettings = jest.fn().mockResolvedValue({
+    msg: "Successfully updated code to settings"
+});
+export const RemoveCodeFromSettings = jest.fn().mockResolvedValue({
+    msg: "Successfully removed code from settings"
+});
+export const TrackBusAtBusStop = jest.fn().mockResolvedValue({
+    msg: "Successfully updated tracked buses at bus stop"
+});
+export const UntrackBusAtBusStop = jest.fn().mockResolvedValue({
+    msg: "Successfully updated untracked buses at bus stop"
+});
+export const LogOut = jest.fn().mockResolvedValue(true);
+export const RefreshToken = jest.fn().mockResolvedValue("mock-token");
+export const DeleteMyAccount = jest.fn().mockResolvedValue({
+    msg: "Removed user with email: mock@example.com"
+});
+export const CheckTokenExpiry = jest.fn().mockResolvedValue({
+    msg: "Token has not expired",
+    expired: false
+});
+
 export default {};

@@ -87,14 +87,14 @@ beforeEach(() => {
 	mockPrisma.authToken.update.mockResolvedValue({});
 
 	mockPrisma.user.update.mockImplementation(async (args: any) => {
-		const email = args?.where?.email;
-		if (email === plainUser.email) {
+		const id = args?.where?.id;
+		if (id === plainUser.id) {
 			return { ...plainUser, isAdmin: args.data.isAdmin };
 		}
-		if (email === adminUser.email) {
+		if (id === adminUser.id) {
 			return { ...adminUser, isAdmin: args.data.isAdmin };
 		}
-		// Mirror Prisma's not-found error for an unknown email.
+		// Mirror Prisma's not-found error for an unknown id.
 		const err: any = new Error("Record to update not found.");
 		err.code = "P2025";
 		throw err;
@@ -125,39 +125,39 @@ describe("Admin API", () => {
 		expect(response.body.msg).toBe("Ok");
 	});
 
-	it("PATCH /setAdmin - should return 403 when the caller is not an admin", async () => {
+	it("PATCH /users/:id - should return 403 when the caller is not an admin", async () => {
 		const response = await request(app)
-			.patch("/api/admin/setAdmin")
+			.patch("/api/admin/users/user-1")
 			.set("x-auth-token", "user-token")
-			.send({ Email: "user@example.com", IsAdmin: true });
+			.send({ IsAdmin: true });
 
 		expect(response.status).toBe(403);
 		expect(response.body.msg).toBe("You must be an admin to do this");
 	});
 
-	it("PATCH /setAdmin - should set admin for an admin caller", async () => {
+	it("PATCH /users/:id - should set admin for an admin caller", async () => {
 		const response = await request(app)
-			.patch("/api/admin/setAdmin")
+			.patch("/api/admin/users/user-1")
 			.set("x-auth-token", "admin-token")
-			.send({ Email: "user@example.com", IsAdmin: true });
+			.send({ IsAdmin: true });
 
 		expect(response.status).toBe(200);
 	});
 
-	it("PATCH /setAdmin - should return 400 for an invalid body", async () => {
+	it("PATCH /users/:id - should return 400 for an invalid body", async () => {
 		const response = await request(app)
-			.patch("/api/admin/setAdmin")
+			.patch("/api/admin/users/user-1")
 			.set("x-auth-token", "admin-token")
-			.send({ Email: "not-an-email" });
+			.send({ IsAdmin: "not-a-boolean" });
 
 		expect(response.status).toBe(400);
 	});
 
-	it("PATCH /setAdmin - should return 404 for an unknown email", async () => {
+	it("PATCH /users/:id - should return 404 for an unknown user", async () => {
 		const response = await request(app)
-			.patch("/api/admin/setAdmin")
+			.patch("/api/admin/users/ghost")
 			.set("x-auth-token", "admin-token")
-			.send({ Email: "ghost@example.com", IsAdmin: true });
+			.send({ IsAdmin: true });
 
 		expect(response.status).toBe(404);
 	});
