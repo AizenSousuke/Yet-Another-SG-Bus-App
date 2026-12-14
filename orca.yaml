@@ -12,8 +12,8 @@ worktree:
     # Gitignored local configuration (Backend/config, Frontend/app.config.js,
     # .env files) is copied per-worktree via .worktreeinclude instead - see
     # that file. Shared directories here are directories only.
-    # Expo / Gradle caches
-    - Frontend/.expo
-    - Frontend/.expo-shared
+    # Expo / Gradle caches (.expo intentionally local per-worktree: a shared
+    # junction makes Metro resolve .expo/metro/polyfill.native.js outside the
+    # project root and Watchman reports "SHA-1 ... is not computed")
     - Frontend/android/.gradle
     - Frontend/android/app/build
