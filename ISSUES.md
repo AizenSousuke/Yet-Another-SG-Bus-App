@@ -53,7 +53,7 @@ backend and frontend suites are green (see STRUCTURE.md §17).
    Re-seeding on route changes mitigates.
 5. **Concurrent saves for the same stop** are a read-modify-write sync
    (transaction wraps the writes, not the read). The FE now saves sequentially
-   on modal close with all switches disabled, so the remaining race is two
+   on OK with all switches disabled, so the remaining race is two
    devices/sessions toggling the same stop at once; last writer can win.
    Revisit with a transaction/lock if it ever surfaces.
 6. **Untrack is now idempotent (200)** where it previously 404'd with

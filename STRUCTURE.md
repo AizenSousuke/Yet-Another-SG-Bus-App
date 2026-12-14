@@ -642,11 +642,12 @@ both, or the schema needs a sparse-index workaround. Stage 2 (separate change): 
 ## 17. Implementation note (2026-12-14) — per-stop tracked buses
 
 Feature: each saved stop (Going Out/Home card → **⋮ → Track Buses**) lists every
-service through that stop with a Switch; toggles are local to the modal and
-**save on close** (backdrop press persists only changed rows via
-`POST|DELETE /api/me/settings/tracked-services`, then refetches; on save failure
-the modal stays open with edits intact), and the card's arrivals list then shows
-only that stop's tracked buses (different stops track different sets).
+service through that stop with a Switch; toggles are local to the modal —
+**OK** persists only changed rows via `POST|DELETE
+/api/me/settings/tracked-services` then refetches and closes (on save failure
+the modal stays open with edits intact), **Cancel**/backdrop discards — and the
+card's arrivals list then shows only that stop's tracked buses (different stops
+track different sets).
 
 - **Semantics (`BusStopSetting.trackingConfigured`, new `@default(false)`):**
   never toggled = track every bus through the stop (`busStopServices` ignored);
@@ -667,9 +668,10 @@ only that stop's tracked buses (different stops track different sets).
   service, `trackingConfigured` honoured.
 - **Frontend:** `TrackingOverlay` keeps a local copy snapshotted at open
   (parent refetch intervals must not clobber edits); switches flip locally,
-  backdrop close saves only changed rows sequentially (all disabled while
-  saving, toast + stay-open on failure, parent refetch on success);
-  `TrackingBusDetails` Switch gains `disabled`/`testID`
+  **OK** saves only changed rows sequentially (all disabled while saving,
+  toast with server reason + stay-open on failure, parent refetch on success),
+  **Cancel**/backdrop discards; `TrackingBusDetails` Switch gains
+  `disabled`/`testID`
   (`tracking-switch-<serviceNo>`)/accessibility label. `BusStopSaved` passes the
   tracked set to `BusStop` (`trackedServiceNos`; `undefined` = unfiltered for
   Search/Location lists, `[]` = "No tracked buses arriving at this stop").

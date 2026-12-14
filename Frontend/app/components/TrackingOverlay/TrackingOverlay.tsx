@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Pressable, View, Text, SafeAreaView, ToastAndroid } from "react-native";
-import { Card, Header, Overlay } from "react-native-elements";
+import { Button, Card, Header, Overlay } from "react-native-elements";
 import AppStyles from "../../../assets/css/AppStyles";
 import TrackingBusDetails from "../TrackingBusDetails";
 import ColourScheme from "../../settings/colourScheme.json";
@@ -71,10 +71,18 @@ const TrackingOverlay = ({
 		);
 	};
 
-	// Save-on-close: persist only the rows whose toggle changed since
-	// the modal opened. On failure the modal stays open with the edits
-	// intact so the user can retry; on success the parent refetches.
-	const handleClose = async () => {
+	// Cancel discards the local edits (also the backdrop-press path).
+	const handleCancel = () => {
+		if (isSaving) {
+			return;
+		}
+		setTrackingVisible(false);
+	};
+
+	// OK: persist only the rows whose toggle changed since the modal
+	// opened. On failure the modal stays open with the edits intact so
+	// the user can retry; on success the parent refetches and closes.
+	const handleSave = async () => {
 		if (isSaving) {
 			return;
 		}
@@ -131,7 +139,7 @@ const TrackingOverlay = ({
 		<Pressable android_ripple={{ borderless: true }}>
 			<Overlay
 				isVisible={trackingVisible}
-				onBackdropPress={() => handleClose()}
+				onBackdropPress={() => handleCancel()}
 				animationType="fade"
 				overlayStyle={{ width: "80%", height: "80%", padding: 0 }}
 			>
@@ -192,6 +200,29 @@ const TrackingOverlay = ({
 									</Text>
 								)}
 							</ScrollView>
+						</View>
+						<View
+							style={{
+								flexDirection: "row",
+								justifyContent: "flex-end",
+								padding: 10,
+							}}
+						>
+							<Button
+								title="Cancel"
+								type="outline"
+								testID="tracking-cancel-btn"
+								disabled={isSaving}
+								onPress={handleCancel}
+								containerStyle={{ marginRight: 10 }}
+							/>
+							<Button
+								title="OK"
+								testID="tracking-ok-btn"
+								disabled={isSaving}
+								loading={isSaving}
+								onPress={() => handleSave()}
+							/>
 						</View>
 					</CardAny>
 				</SafeAreaView>

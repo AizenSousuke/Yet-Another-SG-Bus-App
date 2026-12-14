@@ -27,15 +27,26 @@ const renderOverlay = (onTrackingChanged = jest.fn()) => {
 			onTrackingChanged={onTrackingChanged}
 		/>
 	);
-	// The modal's only close path is the backdrop press.
-	const closeModal = () =>
+	const pressOk = async () => {
+		await act(async () => {
+			fireEvent.press(utils.getByTestId("tracking-ok-btn"));
+		});
+		await act(async () => {});
+	};
+	const pressCancel = async () => {
+		await act(async () => {
+			fireEvent.press(utils.getByTestId("tracking-cancel-btn"));
+		});
+	};
+	// Backdrop press is the cancel path.
+	const pressBackdrop = () =>
 		act(async () => {
 			await utils.UNSAFE_getByType(Overlay).props.onBackdropPress();
 		});
-	return { ...utils, setTrackingVisible, closeModal };
+	return { ...utils, setTrackingVisible, pressOk, pressCancel, pressBackdrop };
 };
 
-describe("TrackingOverlay toggles (save on close)", () => {
+describe("TrackingOverlay toggles (OK saves, Cancel discards)", () => {
 	beforeEach(() => {
 		jest.clearAllMocks();
 		jest.spyOn(console, "error").mockImplementation(() => {});
@@ -47,13 +58,13 @@ describe("TrackingOverlay toggles (save on close)", () => {
 		jest.restoreAllMocks();
 	});
 
-	it("flips locally without saving, then saves on close and refreshes", async () => {
+	it("flips locally without saving, then saves on OK and closes", async () => {
 		let resolveUntrack;
 		UntrackBusAtBusStop.mockImplementationOnce(
 			() => new Promise((resolve) => (resolveUntrack = resolve))
 		);
 		const onTrackingChanged = jest.fn();
-		const { getByTestId, setTrackingVisible, closeModal } =
+		const { getByTestId, setTrackingVisible, pressOk } =
 			renderOverlay(onTrackingChanged);
 
 		const toggle = getByTestId("tracking-switch-888");
@@ -69,20 +80,22 @@ describe("TrackingOverlay toggles (save on close)", () => {
 		expect(TrackBusAtBusStop).not.toHaveBeenCalled();
 		expect(setTrackingVisible).not.toHaveBeenCalled();
 
-		// Close: save fires, switches disabled in flight, still open.
-		const closing = closeModal();
+		// OK: save fires, controls disabled in flight, still open.
+		await act(async () => {
+			fireEvent.press(getByTestId("tracking-ok-btn"));
+		});
+		await act(async () => {});
 		expect(UntrackBusAtBusStop).toHaveBeenCalledWith(
 			"goingOut",
 			"88888",
 			"888"
 		);
-		await act(async () => {});
 		expect(getByTestId("tracking-switch-888").props.disabled).toBe(true);
 		expect(setTrackingVisible).not.toHaveBeenCalledWith(false);
 
 		await act(async () => {
 			resolveUntrack({ msg: "Successfully updated untracked buses at bus stop" });
-			await closing;
+			await act(async () => {});
 		});
 		expect(onTrackingChanged).toHaveBeenCalledTimes(1);
 		expect(setTrackingVisible).toHaveBeenCalledWith(false);
@@ -90,25 +103,32 @@ describe("TrackingOverlay toggles (save on close)", () => {
 
 	it("saves only the buses whose toggle changed", async () => {
 		TrackBusAtBusStop.mockImplementationOnce(() => Promise.resolve({ msg: "ok" }));
-		const { getByTestId, closeModal } = renderOverlay();
+		const { getByTestId, pressOk } = renderOverlay();
 
 		await act(async () => {
 			fireEvent(getByTestId("tracking-switch-999"), "onValueChange", true);
 		});
 		expect(TrackBusAtBusStop).not.toHaveBeenCalled();
 
-		await closeModal();
+		await pressOk();
 
 		expect(TrackBusAtBusStop).toHaveBeenCalledTimes(1);
 		expect(TrackBusAtBusStop).toHaveBeenCalledWith("goingOut", "88888", "999");
 		expect(UntrackBusAtBusStop).not.toHaveBeenCalled();
 	});
 
-	it("closes without saving when nothing changed", async () => {
+	it("Cancel discards edits without saving", async () => {
 		const onTrackingChanged = jest.fn();
-		const { setTrackingVisible, closeModal } = renderOverlay(onTrackingChanged);
+		const { getByTestId, setTrackingVisible, pressCancel } =
+			renderOverlay(onTrackingChanged);
 
-		await closeModal();
+		await act(async () => {
+			fireEvent(getByTestId("tracking-switch-888"), "onValueChange", false);
+		});
+		await act(async () => {
+			fireEvent(getByTestId("tracking-switch-999"), "onValueChange", true);
+		});
+		await pressCancel();
 
 		expect(TrackBusAtBusStop).not.toHaveBeenCalled();
 		expect(UntrackBusAtBusStop).not.toHaveBeenCalled();
@@ -116,7 +136,32 @@ describe("TrackingOverlay toggles (save on close)", () => {
 		expect(setTrackingVisible).toHaveBeenCalledWith(false);
 	});
 
-	it("keeps the modal open with edits intact when the save on close fails", async () => {
+	it("backdrop press cancels without saving", async () => {
+		const { getByTestId, setTrackingVisible, pressBackdrop } =
+			renderOverlay();
+
+		await act(async () => {
+			fireEvent(getByTestId("tracking-switch-888"), "onValueChange", false);
+		});
+		await pressBackdrop();
+
+		expect(UntrackBusAtBusStop).not.toHaveBeenCalled();
+		expect(setTrackingVisible).toHaveBeenCalledWith(false);
+	});
+
+	it("OK with no changes closes without saving", async () => {
+		const onTrackingChanged = jest.fn();
+		const { setTrackingVisible, pressOk } = renderOverlay(onTrackingChanged);
+
+		await pressOk();
+
+		expect(TrackBusAtBusStop).not.toHaveBeenCalled();
+		expect(UntrackBusAtBusStop).not.toHaveBeenCalled();
+		expect(onTrackingChanged).not.toHaveBeenCalled();
+		expect(setTrackingVisible).toHaveBeenCalledWith(false);
+	});
+
+	it("keeps the modal open with edits intact when the save on OK fails", async () => {
 		UntrackBusAtBusStop.mockImplementationOnce(() =>
 			Promise.reject({
 				response: {
@@ -127,16 +172,15 @@ describe("TrackingOverlay toggles (save on close)", () => {
 			})
 		);
 		const onTrackingChanged = jest.fn();
-		const { getByTestId, setTrackingVisible, closeModal } =
+		const { getByTestId, setTrackingVisible, pressOk } =
 			renderOverlay(onTrackingChanged);
 
 		await act(async () => {
 			fireEvent(getByTestId("tracking-switch-888"), "onValueChange", false);
 		});
-		await closeModal();
+		await pressOk();
 
-		// Failed save: the server's reason is shown, still open, edit
-		// retained for a retry.
+		// Failed save: server reason shown, still open, edit retained.
 		expect(ToastAndroid.show).toHaveBeenCalledWith(
 			"Bus stop setting not found. Please add the bus stop first.",
 			ToastAndroid.SHORT
@@ -146,10 +190,9 @@ describe("TrackingOverlay toggles (save on close)", () => {
 		expect(getByTestId("tracking-switch-888").props.value).toBe(false);
 		expect(getByTestId("tracking-switch-888").props.disabled).toBe(false);
 
-		// Retry on the next close succeeds (mock now resolves by default)
-		// and the modal finally closes.
+		// Retry via OK succeeds (mock now resolves) and closes.
 		UntrackBusAtBusStop.mockImplementationOnce(() => Promise.resolve({ msg: "ok" }));
-		await closeModal();
+		await pressOk();
 		expect(setTrackingVisible).toHaveBeenCalledWith(false);
 		expect(onTrackingChanged).toHaveBeenCalledTimes(1);
 	});
